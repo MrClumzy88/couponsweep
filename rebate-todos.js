@@ -29,12 +29,19 @@ export function buildTodos(rebates, done = {}) {
   // Ibotta: receipts to scan in the app (only needed without a linked card).
   for (const x of rebates.ibottaOff ? [] : rebates.receipts || []) {
     const hits = exactOf(x.hits);
-    if (!hits.length || x.deadline <= now) continue;
+    // "Possible" = right brand and product, but the receipt doesn't show
+    // enough (often the size) to be sure. Listed so you can check them.
+    const maybe = (x.hits || []).filter((h) => h.level === "possible");
+    if ((!hits.length && !maybe.length) || x.deadline <= now) continue;
     todos.push({
       key: `ibotta:${x.receipt.id}`, app: "Ibotta", due: x.deadline,
       title: `Scan your ${x.receipt.store} receipt from ${day(Date.parse(x.receipt.at))} in the Ibotta app`,
-      worth: `${money(sum(hits))} cash back`,
-      lines: hits.map((h) => `${h.offer.value} · ${h.offer.name}`),
+      worth: hits.length ? `${money(sum(hits))} cash back${maybe.length ? ` (+${money(sum(maybe))} maybe)` : ""}` : `up to ${money(sum(maybe))} cash back`,
+      lines: [
+        ...hits.map((h) => `${h.offer.value} · ${h.offer.name}`),
+        ...maybe.map((h) => `Maybe ${h.offer.value} · ${h.offer.name} (check the size in the app)`),
+      ],
+      how: `On your phone, in the Ibotta app: tap Redeem, pick ${x.receipt.store}, and scan the receipt. These offers are already on your Ibotta list.`,
       note: "Skip this if your store card is linked in Ibotta: it pays on its own.",
     });
   }
@@ -48,6 +55,7 @@ export function buildTodos(rebates, done = {}) {
       key: "fetch", app: "Fetch", due: Math.min(...(left.length ? left : fetchOpen).map((r) => r.deadline)),
       title: `Scan ${n} receipt${n === 1 ? "" : "s"} in the Fetch app`,
       worth: "points on every receipt",
+      how: "Phone only (Fetch has no website for receipts): open the Fetch app, tap Snap, and photograph each receipt below.",
       checklist: fetchOpen.map((r) => ({ key: `fetch:${r.id}`, text: `${r.store}, ${day(Date.parse(r.at))} · ${money(r.total)} · by ${day(r.deadline)}` })),
     });
   }

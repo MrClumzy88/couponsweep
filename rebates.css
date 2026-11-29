@@ -66,6 +66,8 @@ a { color: var(--accent); }
 .todo .app { display: inline-block; font-size: 12px; font-weight: 700; border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; margin-right: 6px; }
 .todo ul { margin: 6px 0 0; padding-left: 18px; }
 .todo .act { align-self: center; }
+.todo .how { font-size: 13px; margin: 6px 0 0; }
+.todo .how::before { content: "How: "; font-weight: 600; }
 .todo .note { color: var(--muted); font-size: 13px; margin: 4px 0 0; }
 .todo.done .head { text-decoration: line-through; color: var(--muted); }
 .todo .checklist { list-style: none; padding: 0; }

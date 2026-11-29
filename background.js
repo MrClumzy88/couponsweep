@@ -150,8 +150,15 @@ async function syncPurchases(checkedInOrder) {
   await setLive("ibotta", `Reading your ${site.name} receipts…`);
   await waitForLoad(tab.id);
   const data = await new Promise(async (resolve) => {
-    const timer = setTimeout(() => resolve({ error: "error", message: "Reading receipts timed out." }), 10 * 60 * 1000);
-    pendingPurchases.set(tab.id, { storeId: "ibotta", resolve: (d) => { clearTimeout(timer); resolve(d); } });
+    // Give up after 3 minutes without word from the page (each receipt read
+    // resets it), instead of sitting on "Reading…" for 10 minutes.
+    let timer;
+    const touch = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => resolve({ error: "error", message: `${site.name}'s purchases page stopped answering. Open ${site.host}/order-account/orders, check you're signed in, and try again.` }), 3 * 60 * 1000);
+    };
+    touch();
+    pendingPurchases.set(tab.id, { storeId: "ibotta", touch, resolve: (d) => { clearTimeout(timer); resolve(d); } });
     let ok = false;
     for (let i = 0; i < 20 && !ok; i++) {
       try { ok = (await chrome.tabs.sendMessage(tab.id, { type: "gbc-sync-purchases", known: Object.keys(purchases.receipts), days: PURCHASE_DAYS }))?.ready; } catch {}
@@ -672,6 +679,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   } else if (msg.type === "gbc:purchases" && sender.tab) {
     pendingPurchases.get(sender.tab.id)?.resolve(msg.data || {});
   } else if (msg.type === "gbc:purchases-progress" && sender.tab) {
+    pendingPurchases.get(sender.tab.id)?.touch?.();
     setLive("ibotta", `Reading receipts… ${msg.data.done} of ${msg.data.of}`);
   } else if (msg.type === "gbc:progress" && sender.tab) {
     setLive(msg.data.store, msg.data.text);
