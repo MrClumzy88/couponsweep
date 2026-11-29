@@ -29,7 +29,21 @@
   };
 
   const emit = (type, data) => window.dispatchEvent(new CustomEvent(type, { detail: JSON.stringify(data) }));
-  const pause = (min, max) => new Promise((r) => setTimeout(r, min + Math.random() * (max - min)));
+
+  // The run opens this page in a background tab, where Chrome throttles or
+  // freezes the page's timers, so a sync stalled until the extension gave up.
+  // Pauses are timed by the service worker via the bridge (as in runner.js);
+  // ids start high so they never collide with the runner's on the same page.
+  let sleepSeq = 1e6;
+  const wakers = new Map();
+  window.addEventListener("gbc:wake", (e) => wakers.get(Number(e.detail))?.());
+  const pause = (min, max) => new Promise((resolve) => {
+    const id = ++sleepSeq, ms = min + Math.random() * (max - min);
+    const finish = () => { if (wakers.delete(id)) resolve(); };
+    wakers.set(id, finish);
+    emit("gbc:sleep", { id, ms });
+    setTimeout(finish, ms);
+  });
 
   async function call(params) {
     const body = { ...template.body, params: { clubcard: template.body.params.clubcard, ...params } };

@@ -83,6 +83,7 @@ function todoItem(t) {
       return el("li", {}, el("label", {}, box, c.text));
     })));
   }
+  if (t.how) body.append(el("p", { className: "how", textContent: t.how }));
   if (t.note) body.append(el("p", { className: "note", textContent: t.note }));
   let right = el("span");
   if (t.action && !t.done) {
