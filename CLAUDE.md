@@ -30,6 +30,19 @@ page at run time.
   content_scripts) and the README's store table. Then run
   `node scripts/build-pages.mjs` to rebuild the help website in `docs/`
   (one page per store); `scripts/check.mjs` fails until it's rebuilt.
+- Shared code (as of 2026-12-06): all rebate matching (Ibotta, Checkout 51,
+  coupons.com, stacks, the Fetch list) is pure code in `matcher.js`;
+  `background.js` only opens tabs, fetches and saves. Helpers used by the
+  background and the pages are in `util.js` (new root files must also go on
+  the `cp` line in release.yml). Page-driving adapters use
+  `ctx.scrollToLoad`, `ctx.cardText` and `ctx.biggestFirst` from runner.js.
+- Testing without real accounts (2026-12-06): Playwright (Python) can load the
+  unpacked extension in headless Chromium (`launch_persistent_context` with
+  `--load-extension`) and fake each site with `context.route`. Add
+  `--host-resolver-rules=MAP * ~NOTFOUND` so nothing reaches a real store.
+  Tabs the extension opens in the background miss the routing, so open the
+  fake pages first; runs reuse open tabs. Service-worker fetches (Checkout 51)
+  are routed fine.
 
 ## Store notes (as of 2026-10-31)
 

@@ -96,6 +96,9 @@ export const STORES = [
   ...inDevelopment,
 ];
 
+const BY_ID = new Map(STORES.map((s) => [s.id, s]));
+export const storeById = (id) => BY_ID.get(id);
+
 export const runnable = (s) => !s.comingSoon;
 
 // Pinned stores first, then the user's dragged order, then list order.

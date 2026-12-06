@@ -58,24 +58,10 @@
   }
   await chrome.storage.local.remove("c51Prefill");
 
-  const note = document.createElement("div");
-  note.style.cssText =
-    "position:fixed;right:16px;bottom:16px;z-index:2147483647;width:300px;background:#1d2430;color:#eef2f6;" +
-    "border-radius:12px;padding:14px 16px;font:14px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.35)";
-  const title = document.createElement("div");
-  title.style.cssText = "font-weight:600;margin-bottom:6px";
-  title.textContent = `CouponSweep · ${p.label}`;
-  const body = document.createElement("div");
-  body.textContent = (ticked.length
+  window.__gbcNote(`CouponSweep · ${p.label}`, (ticked.length
     ? `Ticked ${ticked.length} offer${ticked.length === 1 ? "" : "s"}: ${ticked.join("; ")}. `
     : p.ids.length ? "None of the matched offers are on this week's list any more. " : "") +
     (attached ? "Attached the store's receipt picture (with its barcode). Check it, then submit."
-      : "Add a photo of the receipt (or the saved receipt picture), then submit.");
-  if (missing.length && ticked.length) body.textContent += ` (${missing.length} more weren't on the page.)`;
-  const close = document.createElement("button");
-  close.textContent = "Close";
-  close.style.cssText = "margin-top:10px;background:#475569;color:#fff;border:0;border-radius:6px;padding:5px 12px;cursor:pointer;font:inherit";
-  close.onclick = () => note.remove();
-  note.append(title, body, close);
-  document.body.append(note);
+      : "Add a photo of the receipt (or the saved receipt picture), then submit.") +
+    (missing.length && ticked.length ? ` (${missing.length} more weren't on the page.)` : ""));
 })();

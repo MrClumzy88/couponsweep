@@ -216,6 +216,40 @@
         if (stopRequested) throw new StopRun("stopped", "Stopped.");
         return !!test();
       },
+      // `list` sorted biggest `value(item)` first, working each value out
+      // once (values read from the page are slow to get).
+      biggestFirst(list, value) {
+        const v = new Map(list.map((x) => [x, value(x)]));
+        return [...list].sort((a, b) => v.get(b) - v.get(a));
+      },
+
+      // ── For adapters that drive the page ──
+      // Pages that load more coupons as you scroll: scrolls to the bottom
+      // until three rounds in a row bring in nothing new, then back to the
+      // top. `count()` says how many are loaded; `label` ends the status line.
+      async scrollToLoad(count, { max = 100, label = "so far" } = {}) {
+        let last = -1;
+        for (let stable = 0, i = 0; stable < 3 && i < max; i++) {
+          ctx.checkStop();
+          window.scrollTo(0, document.body.scrollHeight);
+          await sleep(1200);
+          const n = count();
+          stable = n === last ? stable + 1 : 0;
+          last = n;
+          report(`Loading coupons… ${n} ${label}`);
+        }
+        window.scrollTo(0, 0);
+      },
+      // The coupon a button belongs to: the text of its nearest ancestor
+      // (up to six levels) that shows an amount ($ or %).
+      cardText(el) {
+        for (let i = 0; i < 6 && el; i++, el = el.parentElement) {
+          if (/[$%]/.test(el.innerText || "")) return el.innerText;
+        }
+        return "";
+      },
+      // The biggest "$X" in some text, or 0; for sorting coupons by value.
+      maxDollars: (text) => Math.max(0, ...[...text.matchAll(/\$(\d+(?:\.\d\d)?)/g)].map((m) => Number(m[1]))),
     };
 
     try {

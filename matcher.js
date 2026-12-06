@@ -1,4 +1,7 @@
-// Matches what you bought (store receipts) to rebate offers (Ibotta).
+// Matches what you bought (store receipts) to rebate offers: Ibotta and
+// Checkout 51 by product name (matchItem), coupons.com printables by barcode,
+// then "stacks" of every deal on one product. Pure functions: background.js
+// fetches the offers and saves the results.
 //
 // Ibotta pays only for the products an offer lists, so a brand match isn't
 // enough: "Oikos Triple Zero Greek Yogurt" covers four flavours in 4-count
@@ -209,6 +212,23 @@ export function matchItem(item, offer) {
   return { level: "exact", why: offer.description && !/see offer details/i.test(offer.description) ? offer.description : "Any variety" };
 }
 
+// One offer against a list of receipt lines: null, or the match to show (the
+// last exact one, else the first), every line that matched and how many
+// units those lines add up to.
+function matchOffer(items, offer) {
+  const names = [];
+  let best = null;
+  let qty = 0;
+  for (const it of items) {
+    const m = matchItem(it, offer);
+    if (!m) continue;
+    names.push(it.name);
+    qty += it.qty >= 1 ? Math.round(it.qty) : 1;
+    if (!best || m.level === "exact") best = m;
+  }
+  return best && { level: best.level, why: best.why, items: names, qty };
+}
+
 // Things you buy often (or bought lately): one entry per product, newest first.
 export function usualItems(receipts, { since = 120, minTimes = 2, recentDays = 14 } = {}) {
   const now = Date.now();
@@ -238,15 +258,8 @@ const live = (o, at = Date.now()) => !o.expiration || Date.parse(o.expiration) >
 export function matchUsual(items, offers) {
   const out = [];
   for (const o of offers.filter((o) => live(o))) {
-    const matched = [];
-    let best = null;
-    for (const it of items) {
-      const m = matchItem(it, o);
-      if (!m) continue;
-      matched.push(it.name);
-      if (!best || m.level === "exact") best = m;
-    }
-    if (best) out.push({ offer: o, level: best.level, why: best.why, items: matched });
+    const m = matchOffer(items, o);
+    if (m) out.push({ offer: o, level: m.level, why: m.why, items: m.items });
   }
   return out.sort((a, b) => (a.level === b.level ? (b.offer.amount || 0) - (a.offer.amount || 0) : a.level === "exact" ? -1 : 1));
 }
@@ -265,17 +278,107 @@ export function matchReceipts(receipts, offersFor, now = Date.now()) {
     const hits = [];
     for (const o of offers.filter((o) => live(o, at))) {
       if (o.anyItem && /receipt/i.test(o.name)) { hits.push({ offer: o, level: "exact", why: "Any grocery receipt", items: [] }); continue; }
-      const items = [];
-      let best = null;
-      for (const it of r.items || []) {
-        const m = matchItem(it, o);
-        if (!m) continue;
-        items.push(it.name);
-        if (!best || m.level === "exact") best = m;
-      }
-      if (best) hits.push({ offer: o, level: best.level, why: best.why, items });
+      const m = matchOffer(r.items || [], o);
+      if (m) hits.push({ offer: o, level: m.level, why: m.why, items: m.items });
     }
     if (hits.length) out.push({ receipt: { id: r.id, at: r.at, store: r.store, banner: r.banner, total: r.total }, deadline, hits });
   }
   return out.sort((a, b) => a.deadline - b.deadline);
 }
+
+// ── Checkout 51 ───────────────────────────────────────────────────────────
+// This week's offers (checkout51.js toMatcherOffers) against this week's
+// receipts and the things you usually buy. Offers tied to particular chains,
+// and "Buy 2" offers short of the count, are only "possible". One Checkout 51
+// offer can become several matcher offers with the same id; their hits merge.
+// `week` is c51Week(); `hostOf(banner)` gives the store site for the receipt
+// picture.
+export function matchC51(receipts, offers, { items = usualItems(receipts), week, hostOf = () => undefined }) {
+  const limit = (h, qty) => {
+    if (h.offer.storeLimited) return { ...h, level: "possible", why: `Only at select stores${h.offer.storeText ? ` (${h.offer.storeText})` : ""}. ${h.why}` };
+    if (qty != null && qty < h.offer.units) return { ...h, level: "possible", why: `Needs ${h.offer.units} on one receipt; you bought ${qty}. ${h.why}` };
+    return h;
+  };
+  const merge = (hits) => {
+    const byId = new Map();
+    for (const h of hits) {
+      const prev = byId.get(h.offer.id);
+      if (!prev || (prev.level !== "exact" && h.level === "exact")) byId.set(h.offer.id, { ...h, items: [...new Set([...(prev?.items || []), ...h.items])] });
+    }
+    return [...byId.values()].map((h) => ({ ...h, offer: { id: h.offer.id, name: h.offer.name, value: h.offer.value, amount: h.offer.amount, url: "https://www.checkout51.com/account/offers" } }));
+  };
+
+  const out = [];
+  for (const r of receipts.filter((r) => Date.parse(r.at) >= week.start)) {
+    const hits = [];
+    for (const o of offers) {
+      const m = matchOffer(r.items || [], o);
+      if (m) hits.push(limit({ offer: o, level: m.level, why: m.why, items: m.items }, m.qty));
+    }
+    const merged = merge(hits);
+    if (merged.length) out.push({ receipt: { id: r.id, tx: r.tx, at: r.at, store: r.store, banner: r.banner, host: hostOf(r.banner), total: r.total }, deadline: week.end, hits: merged });
+  }
+  return { weekEnd: week.end, receipts: out, usual: merge(matchUsual(items, offers).map((m) => limit(m))) };
+}
+
+// ── coupons.com printables ────────────────────────────────────────────────
+// Barcodes: receipts and coupons.com both drop the check digit, but leading
+// zeros vary (a 10-digit code on the receipt, 11 on the coupon), so compare
+// without them, and also without a trailing check digit in case one side has it.
+const upcKeys = (u) => {
+  const s = String(u || "").replace(/\D/g, "").replace(/^0+/, "");
+  return s.length > 1 ? [s, s.slice(0, -1)] : s ? [s] : [];
+};
+
+// Printable coupons for things you usually buy, matched by barcode only: a
+// coupon's own product list is the final word.
+export function matchCouponsCom(offers, items) {
+  const itemKeys = items.map((it) => ({ it, keys: upcKeys(it.upc) })).filter((x) => x.keys.length);
+  const out = [];
+  for (const o of offers.filter((o) => !o.expiration || Date.parse(o.expiration) > Date.now())) {
+    const keys = new Set((o.upcs || []).flatMap(upcKeys));
+    const hit = itemKeys.filter((x) => x.keys.some((k) => keys.has(k))).map((x) => x.it);
+    if (hit.length) {
+      out.push({
+        level: "exact",
+        why: `Barcode on the coupon's product list${o.required > 1 ? `; buy ${o.required}` : ""}`,
+        items: hit.map((it) => it.name),
+        offer: { id: o.id, name: o.name, value: `$${(o.cents / 100).toFixed(2)} off (print)`, amount: o.cents / 100, url: "https://www.coupons.com/printable" },
+      });
+    }
+  }
+  return out.sort((a, b) => b.offer.amount - a.offer.amount);
+}
+
+// ── Stacks ────────────────────────────────────────────────────────────────
+// Every deal that applies to one product you buy, across the store's coupons,
+// coupons.com, Checkout 51 and Ibotta (exact matches only). `sources` is
+// { name: [matches] }.
+export function buildStacks(items, sources) {
+  const stacks = [];
+  for (const it of items) {
+    const deals = [];
+    for (const [source, list] of Object.entries(sources)) {
+      // One deal per app: the same Ibotta offer shows up under each store
+      // (Albertsons, Tom Thumb…), and an app pays once per item anyway.
+      let best = null;
+      for (const m of list || []) {
+        if (m.level === "exact" && m.items?.includes(it.name) && (!best || (m.offer.amount || 0) > best.amount)) {
+          best = { source, name: m.offer.name, value: m.offer.value, amount: m.offer.amount || 0, url: m.offer.url };
+        }
+      }
+      if (best) deals.push(best);
+    }
+    if (deals.length) stacks.push({ item: it.name, deals, total: Math.round(deals.reduce((n, d) => n + d.amount, 0) * 100) / 100 });
+  }
+  return stacks.sort((a, b) => b.deals.length - a.deals.length || b.total - a.total);
+}
+
+// ── Fetch ─────────────────────────────────────────────────────────────────
+// Fetch pays points on any receipt scanned in its app within 14 days, so
+// this just lists the ones still in time, newest first.
+const FETCH_DAYS = 14;
+export const fetchList = (receipts) => receipts
+  .filter((r) => Date.now() - Date.parse(r.at) < FETCH_DAYS * 864e5)
+  .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+  .map((r) => ({ id: r.id, at: r.at, store: r.store, total: r.total, items: r.items?.length || 0, deadline: Date.parse(r.at) + FETCH_DAYS * 864e5 }));

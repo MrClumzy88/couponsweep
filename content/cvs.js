@@ -23,18 +23,7 @@
         throw ctx.fail("login", "No ExtraCare coupons showed up. Sign in to cvs.com, open the ExtraCare page, then run again.");
       }
 
-      // Scroll until a few rounds in a row bring in nothing new.
-      let last = -1;
-      for (let stable = 0, i = 0; stable < 3 && i < 200; i++) {
-        ctx.checkStop();
-        window.scrollTo(0, document.body.scrollHeight);
-        await ctx.sleep(1200);
-        const n = coupons().length;
-        stable = n === last ? stable + 1 : 0;
-        last = n;
-        ctx.status(`Loading coupons… ${n} so far`);
-      }
-      window.scrollTo(0, 0);
+      await ctx.scrollToLoad(() => coupons().length, { max: 200 });
 
       const all = coupons();
       const todo = all.filter((c) => !onCard(c) && sendButton(c));

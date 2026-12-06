@@ -12,16 +12,6 @@
     .filter((b) => /^Clip\b/i.test((b.getAttribute("aria-label") || b.innerText || "").trim()));
   const clipped = (b) => !b.isConnected || !/^Clip\b/i.test((b.getAttribute("aria-label") || b.innerText || "").trim());
 
-  // The coupon's own text, from the nearest ancestor that mentions an amount.
-  function couponText(b) {
-    let el = b;
-    for (let i = 0; i < 6 && el; i++, el = el.parentElement) {
-      if (/[$%]/.test(el.innerText || "")) return el.innerText;
-    }
-    return "";
-  }
-  const dollars = (b) => Math.max(0, ...[...couponText(b).matchAll(/\$(\d+(?:\.\d\d)?)/g)].map((m) => Number(m[1])));
-
   window.__gbc.register({
     id: "walgreens",
     name: "Walgreens",
@@ -33,20 +23,9 @@
         throw ctx.fail("login", "No coupons showed up. Sign in to walgreens.com, open the coupons page, then run again.");
       }
 
-      // Scroll until a few rounds in a row bring in nothing new.
-      let last = -1;
-      for (let stable = 0, i = 0; stable < 3 && i < 100; i++) {
-        ctx.checkStop();
-        window.scrollTo(0, document.body.scrollHeight);
-        await ctx.sleep(1200);
-        const n = clipButtons().length;
-        stable = n === last ? stable + 1 : 0;
-        last = n;
-        ctx.status(`Loading coupons… ${n} to clip so far`);
-      }
-      window.scrollTo(0, 0);
+      await ctx.scrollToLoad(() => clipButtons().length, { label: "to clip so far" });
 
-      const todo = clipButtons().sort((a, b) => dollars(b) - dollars(a));
+      const todo = ctx.biggestFirst(clipButtons(), (b) => ctx.maxDollars(ctx.cardText(b)));
       const todoSet = new Set(todo);
       const clippedButtons = [...document.querySelectorAll('button[id^="clip"]')].filter((b) => !todoSet.has(b)).length;
       const already = clippedButtons || [...document.querySelectorAll("span, div, p")]
@@ -56,7 +35,7 @@
 
       let failStreak = 0;
       for (const b of todo) {
-        const value = ctx.dollarsOff(couponText(b)); // Read before the button goes.
+        const value = ctx.dollarsOff(ctx.cardText(b)); // Read before the button goes.
         const ok = await ctx.clip(async () => {
           if (!b.isConnected) return false;
           b.scrollIntoView({ block: "center" });
