@@ -8,30 +8,23 @@ import { STORES, sortStores } from "./stores.js";
 import { ibottaStoreUrl, IBOTTA_ALL_GROCERY, CHECKOUT51, FETCH } from "./rebates.js";
 import { C51_UPLOAD } from "./checkout51.js";
 import { buildTodos, day } from "./rebate-todos.js";
+import { ago, plural, liveMap, saveSettings, watchStorage } from "./util.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter((k) => k != null)); return e; };
 const IBOTTA = STORES.find((s) => s.id === "ibotta");
 let state = { settings: {}, rebates: null, results: {}, live: null, rebateDone: {}, rebateStep: null };
 
-function ago(ts) {
-  const m = Math.round((Date.now() - ts) / 60000);
-  if (m < 1) return "just now";
-  if (m < 60) return `${m} min ago`;
-  const h = Math.round(m / 60);
-  return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
-}
-function saveSettings(patch) {
-  state.settings = { ...state.settings, ...patch };
-  chrome.storage.local.set({ settings: state.settings });
-  chrome.runtime.sendMessage({ type: "settings-changed" });
-}
-const setDone = (key, on) => {
+const save = (patch) => { state.settings = saveSettings(state.settings, patch); };
+// Ticks or unticks to-do keys (storage `rebateDone`).
+const setDone = (keys, on) => {
   const rebateDone = { ...state.rebateDone };
-  if (on) rebateDone[key] = true; else delete rebateDone[key];
+  for (const key of keys) { if (on) rebateDone[key] = true; else delete rebateDone[key]; }
   chrome.storage.local.set({ rebateDone });
 };
 const ibottaOn = () => !!state.settings.riskAccepted?.ibotta;
+// What the Find my rebates run is doing now, or null.
+const running = () => liveMap(state.live).ibotta || null;
 
 // "by Sat, Nov 21", or "today" / "tomorrow" in bold when it's close.
 function dueText(due) {
@@ -65,13 +58,7 @@ async function act(t, btn) {
 function todoItem(t) {
   const tick = el("input", { type: "checkbox", className: "tick", checked: t.done, title: "Done" });
   tick.setAttribute("aria-label", `Mark done: ${t.title}`);
-  tick.addEventListener("change", () => {
-    if (t.checklist) {
-      const rebateDone = { ...state.rebateDone };
-      for (const c of t.checklist) { if (tick.checked) rebateDone[c.key] = true; else delete rebateDone[c.key]; }
-      chrome.storage.local.set({ rebateDone });
-    } else setDone(t.key, tick.checked);
-  });
+  tick.addEventListener("change", () => setDone(t.checklist ? t.checklist.map((c) => c.key) : [t.key], tick.checked));
   const body = el("div", {},
     el("div", { className: "meta" }, el("span", { className: "app", textContent: t.app }), dueText(t.due), ` · ${t.worth}`),
     el("div", { className: "head", textContent: t.title }));
@@ -79,7 +66,7 @@ function todoItem(t) {
   if (t.checklist) {
     body.append(el("ul", { className: "checklist" }, ...t.checklist.map((c) => {
       const box = el("input", { type: "checkbox", checked: !!state.rebateDone[c.key] });
-      box.addEventListener("change", () => setDone(c.key, box.checked));
+      box.addEventListener("change", () => setDone([c.key], box.checked));
       return el("li", {}, el("label", {}, box, c.text));
     })));
   }
@@ -158,7 +145,7 @@ $("ibotta-toggle").addEventListener("click", () => {
   if (ibottaOn()) {
     const riskAccepted = { ...state.settings.riskAccepted };
     delete riskAccepted.ibotta;
-    saveSettings({ riskAccepted });
+    save({ riskAccepted });
   } else showRisk();
 });
 
@@ -172,16 +159,15 @@ function showRisk() {
 $("risk-check").addEventListener("change", () => { $("risk-accept").disabled = !$("risk-check").checked; });
 $("risk-cancel").addEventListener("click", () => { $("risk").hidden = true; });
 $("risk-accept").addEventListener("click", () => {
-  saveSettings({ riskAccepted: { ...state.settings.riskAccepted, [IBOTTA.id]: Date.now() } });
+  save({ riskAccepted: { ...state.settings.riskAccepted, [IBOTTA.id]: Date.now() } });
   $("risk").hidden = true;
 });
 
 // ── Header ───────────────────────────────────────────────────────────────
 $("find").addEventListener("click", () => {
-  const running = state.live && typeof state.live === "object" ? state.live.ibotta : null;
-  chrome.runtime.sendMessage(running ? { type: "stop", store: "ibotta" } : { type: "run", store: "ibotta" });
+  chrome.runtime.sendMessage(running() ? { type: "stop", store: "ibotta" } : { type: "run", store: "ibotta" });
 });
-$("accept").addEventListener("click", () => saveSettings({ acknowledged: true }));
+$("accept").addEventListener("click", () => save({ acknowledged: true }));
 // The run box: each step with ✓ (done), ▶ (now) or ○ (waiting) while it
 // runs; afterwards a plain "Done" or "Didn't finish" and what to do next.
 const STEPS = [
@@ -196,22 +182,22 @@ const NEXT = {
   error: "Press Find my rebates to try again. If it fails twice, close any Albertsons and Ibotta tabs first.",
   stopped: "You stopped it. Press Find my rebates to start over.",
 };
-function renderRunBox(running) {
+function renderRunBox(now) {
   const r = state.results?.ibotta;
   const box = $("runbox");
-  box.hidden = !running && !r;
+  box.hidden = !now && !r;
   if (box.hidden) return;
   const steps = state.rebateStep?.ibottaOn === false ? STEPS.slice(0, 2) : STEPS;
-  if (running) {
-    const now = state.rebateStep?.n || 1;
+  if (now) {
+    const at = state.rebateStep?.n || 1;
     box.className = "card runbox busy";
     $("run-title").textContent = "Working… you can leave this page open or close it.";
     $("run-steps").replaceChildren(...steps.map((s, i) => {
-      const k = i + 1 < now ? "done" : i + 1 === now ? "now" : "";
+      const k = i + 1 < at ? "done" : i + 1 === at ? "now" : "";
       return el("li", { className: k }, el("span", { className: "mark", textContent: k === "done" ? "✓" : k === "now" ? "▶" : "○" }), s);
     }));
     $("run-steps").hidden = false;
-    $("run-detail").textContent = `Right now: ${running}`;
+    $("run-detail").textContent = `Right now: ${now}`;
     return;
   }
   const ok = r.status === "ok";
@@ -229,7 +215,7 @@ function renderRunBox(running) {
         ...s.deals.flatMap((d, i) => [i ? " + " : null, el("a", { href: d.url, target: "_blank", rel: "noopener", textContent: `${d.value} (${d.source})` })]).filter(Boolean)))));
     }
     const open = buildTodos(state.rebates, state.rebateDone).filter((t) => !t.done).length;
-    detail.push(el("span", { className: "todo-hint", textContent: open ? `You have ${open} thing${open === 1 ? "" : "s"} to do, listed under To do.` : "Nothing for you to do right now." }));
+    detail.push(el("span", { className: "todo-hint", textContent: open ? `You have ${plural(open, "thing")} to do, listed under To do.` : "Nothing for you to do right now." }));
   }
   else {
     detail.push(el("span", { className: "todo-hint", textContent: NEXT[r.status] || NEXT.error }));
@@ -239,11 +225,11 @@ function renderRunBox(running) {
 }
 
 function renderHeader() {
-  const running = state.live && typeof state.live === "object" ? state.live.ibotta : null;
+  const now = running();
   $("notice").hidden = !!state.settings.acknowledged;
   $("find").disabled = !state.settings.acknowledged;
-  $("find").textContent = running ? "■ Stop" : "Find my rebates";
-  renderRunBox(running);
+  $("find").textContent = now ? "■ Stop" : "Find my rebates";
+  renderRunBox(now);
   $("empty").hidden = !!state.rebates;
 }
 
@@ -255,10 +241,7 @@ function render() {
   renderApps();
 }
 
-async function refresh() {
-  const d = await chrome.storage.local.get(["settings", "rebates", "results", "live", "rebateDone", "rebateStep"]);
+watchStorage(["settings", "rebates", "results", "live", "rebateDone", "rebateStep"], (d) => {
   state = { settings: d.settings || {}, rebates: d.rebates || null, results: d.results || {}, live: d.live || null, rebateDone: d.rebateDone || {}, rebateStep: d.rebateStep || null };
   render();
-}
-chrome.storage.onChanged.addListener(refresh);
-refresh();
+});

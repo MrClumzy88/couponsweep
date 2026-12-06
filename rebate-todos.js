@@ -3,6 +3,8 @@
 // soonest deadline first. Shared by the rebates page and the popup's summary.
 // Ticks are kept in storage under `rebateDone` ({ <key>: true }).
 
+import { plural } from "./util.js";
+
 export const day = (ms) => new Date(ms).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
 const money = (n) => `$${Number(n || 0).toFixed(2)}`;
 const sum = (hits) => hits.reduce((n, h) => n + (Number(h.offer.amount) || 0), 0);
@@ -53,7 +55,7 @@ export function buildTodos(rebates, done = {}) {
     const n = left.length || fetchOpen.length;
     todos.push({
       key: "fetch", app: "Fetch", due: Math.min(...(left.length ? left : fetchOpen).map((r) => r.deadline)),
-      title: `Scan ${n} receipt${n === 1 ? "" : "s"} in the Fetch app`,
+      title: `Scan ${plural(n, "receipt")} in the Fetch app`,
       worth: "points on every receipt",
       how: "Phone only (Fetch has no website for receipts): open the Fetch app, tap Snap, and photograph each receipt below.",
       checklist: fetchOpen.map((r) => ({ key: `fetch:${r.id}`, text: `${r.store}, ${day(Date.parse(r.at))} · ${money(r.total)} · by ${day(r.deadline)}` })),
@@ -65,7 +67,7 @@ export function buildTodos(rebates, done = {}) {
   if (cc.length) {
     todos.push({
       key: `cc:${cc.map((m) => m.offer.id).sort().join(",")}`, app: "coupons.com", due: null,
-      title: `Print ${cc.length} coupon${cc.length === 1 ? "" : "s"} before you shop`,
+      title: `Print ${plural(cc.length, "coupon")} before you shop`,
       worth: `${money(sum(cc))} off`,
       lines: cc.map((m) => `${m.offer.value} · ${m.offer.name} (you buy ${m.items[0].toLowerCase()})`),
       action: { kind: "cc", ids: cc.map((m) => m.offer.id), label: "Clip them and print" },

@@ -18,10 +18,11 @@
 //             something, kept for about a year (the popup's monthly total)
 //   live:     { heb: "Clipping… 12 clipped.", … } for stores running now, else null
 
-import { STORES, runnable, sortStores } from "./stores.js";
+import { STORES, storeById, runnable, sortStores } from "./stores.js";
 import { ibottaStoreUrl } from "./rebates.js";
-import { usualItems, matchUsual, matchReceipts, matchItem } from "./matcher.js";
+import { usualItems, matchUsual, matchReceipts, matchC51, matchCouponsCom, buildStacks, fetchList } from "./matcher.js";
 import { fetchC51Offers, toMatcherOffers, c51Week } from "./checkout51.js";
+import { DAY, wait, money, plural, liveMap } from "./util.js";
 
 const RUN_TIMEOUT_MS = 60 * 60 * 1000; // Walmart's search pass can run long.
 const DAILY_ALARM = "daily-clip";
@@ -57,25 +58,24 @@ function update(key, fn) {
   return storageChain;
 }
 
-function setLive(storeId, text) {
-  return update("live", (live) => ({ ...(isLiveMap(live) ? live : {}), [storeId]: text }));
-}
+const setLive = (storeId, text) => update("live", (live) => ({ ...liveMap(live), [storeId]: text }));
 function clearLive(storeId) {
   return update("live", (live) => {
-    const next = { ...(isLiveMap(live) ? live : {}) };
-    delete next[storeId];
-    return Object.keys(next).length ? next : null;
+    const { [storeId]: _, ...rest } = liveMap(live);
+    return Object.keys(rest).length ? rest : null;
   });
 }
-// Versions before 0.8 stored { store, text }.
-const isLiveMap = (live) => live && typeof live === "object" && !("store" in live && "text" in live);
+
+// A run, or one store in it, that the user stopped.
+const isStopped = (runState, storeId) => !!(runState?.cancelled || runState?.stoppedStores?.has(storeId));
+const stoppedResult = (message = "Stopped.") => ({ status: "stopped", message });
 
 // Saves a store's result and, if it clipped anything, adds it to the history.
 function record(storeId, result) {
   const at = Date.now();
   update("results", (results = {}) => ({ ...results, [storeId]: { ...result, at } }));
   if (result.clipped > 0) {
-    const cutoff = at - HISTORY_DAYS * 24 * 60 * 60 * 1000;
+    const cutoff = at - HISTORY_DAYS * DAY;
     update("history", (history = []) => [
       ...history.filter((h) => h.at >= cutoff),
       { store: storeId, at, clipped: result.clipped, savings: Math.round((result.savings || 0) * 100) / 100 },
@@ -108,20 +108,20 @@ function waitForLoad(tabId, timeoutMs = 30000) {
   });
 }
 
-// The content scripts load at document_idle; retry until the runner answers.
-async function startRunner(tabId, auto, opts) {
+// Sends `msg` to a tab's content scripts once a second until they answer
+// { ready: true } (they load at document_idle), up to 20 tries. A tab left
+// from before the extension was reloaded or updated still runs the old
+// scripts and never answers, so it's reloaded once after try `reloadAt`.
+async function askTab(tabId, msg, reloadAt) {
   for (let i = 0; i < 20; i++) {
     try {
-      const res = await chrome.tabs.sendMessage(tabId, { type: "gbc-run", auto, opts });
-      if (res?.ready) return true;
+      if ((await chrome.tabs.sendMessage(tabId, msg))?.ready) return true;
     } catch {}
-    // No answer: likely a tab left from before the extension was reloaded,
-    // still running the old scripts. Reload it once.
-    if (i === 4) {
+    if (i === reloadAt) {
       await chrome.tabs.reload(tabId).catch(() => {});
       await waitForLoad(tabId);
     }
-    await new Promise((r) => setTimeout(r, 1000));
+    await wait(1000);
   }
   return false;
 }
@@ -145,38 +145,30 @@ async function syncPurchases(checkedInOrder) {
   const site = ALBERTSONS.find((s) => checkedInOrder.includes(s.id)) || ALBERTSONS[0];
   const url = `https://${site.host}/order-account/orders`;
   const { purchases = { receipts: {} } } = await chrome.storage.local.get("purchases");
-  const existing = (await chrome.tabs.query({ url: `https://${site.host}/order-account/orders*` }))[0];
+  const existing = (await chrome.tabs.query({ url: `${url}*` }))[0];
   const tab = existing || await chrome.tabs.create({ url, active: false });
   await setLive("ibotta", `Reading your ${site.name} receipts…`);
   await waitForLoad(tab.id);
-  const data = await new Promise(async (resolve) => {
+  const data = await new Promise((resolve) => {
     // Give up after 3 minutes without word from the page (each receipt read
     // resets it), instead of sitting on "Reading…" for 10 minutes.
     let timer;
+    const settle = (d) => { clearTimeout(timer); resolve(d); };
     const touch = () => {
       clearTimeout(timer);
-      timer = setTimeout(() => resolve({ error: "error", message: `${site.name}'s purchases page stopped answering. Open ${site.host}/order-account/orders, check you're signed in, and try again.` }), 3 * 60 * 1000);
+      timer = setTimeout(() => settle({ error: "error", message: `${site.name}'s purchases page stopped answering. Open ${site.host}/order-account/orders, check you're signed in, and try again.` }), 3 * 60 * 1000);
     };
     touch();
-    pendingPurchases.set(tab.id, { storeId: "ibotta", touch, resolve: (d) => { clearTimeout(timer); resolve(d); } });
-    let ok = false;
-    for (let i = 0; i < 20 && !ok; i++) {
-      try { ok = (await chrome.tabs.sendMessage(tab.id, { type: "gbc-sync-purchases", known: Object.keys(purchases.receipts), days: PURCHASE_DAYS }))?.ready; } catch {}
-      // A tab that was open before the extension was reloaded or updated
-      // still has the old scripts, which can't answer; reload it once.
-      if (!ok && existing && i === 2) {
-        await chrome.tabs.reload(tab.id).catch(() => {});
-        await waitForLoad(tab.id);
-      }
-      if (!ok) await new Promise((r) => setTimeout(r, 1000));
-    }
-    if (!ok) { clearTimeout(timer); resolve({ error: "error", message: `${site.name}'s purchases page didn't load.` }); }
+    pendingPurchases.set(tab.id, { storeId: "ibotta", touch, resolve: settle });
+    // Only a tab that was already open can have the old scripts.
+    askTab(tab.id, { type: "gbc-sync-purchases", known: Object.keys(purchases.receipts), days: PURCHASE_DAYS }, existing ? 2 : null)
+      .then((ok) => { if (!ok) settle({ error: "error", message: `${site.name}'s purchases page didn't load.` }); });
   });
   pendingPurchases.delete(tab.id);
   if (!existing && (!data.error || data.error === "stopped")) chrome.tabs.remove(tab.id).catch(() => {});
   if (data.error) return { ...data, site };
 
-  const cutoff = Date.now() - (PURCHASE_DAYS + 30) * 864e5;
+  const cutoff = Date.now() - (PURCHASE_DAYS + 30) * DAY;
   const receipts = Object.fromEntries(
     [...Object.values(purchases.receipts), ...(data.receipts || [])]
       .filter((r) => Date.parse(r.at) >= cutoff)
@@ -198,7 +190,7 @@ async function captureReceipt(tabId) {
   let g = null;
   for (let i = 0; i < 20 && !(g && !g.error); i++) {
     try { g = await ask({ type: "receipt-geometry" }); } catch {}
-    if (!g || g.error) await new Promise((r) => setTimeout(r, 500));
+    if (!g || g.error) await wait(500);
   }
   if (!g || g.error) return { error: g?.error || "The receipt page didn't load." };
   try {
@@ -207,7 +199,7 @@ async function captureReceipt(tabId) {
       const { y: at } = await ask({ type: "receipt-scroll", y });
       const url = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
       shots.push({ at, bitmap: await createImageBitmap(await (await fetch(url)).blob()) });
-      await new Promise((r) => setTimeout(r, 600));
+      await wait(600);
     }
     const dpr = g.dpr || 1;
     const s = Math.min(dpr, 2);
@@ -253,49 +245,6 @@ async function prepareC51({ tx, host, ids = [], label, tabId }) {
 const offerLink = (o) => `https://ibotta.com/offers/${encodeURIComponent(String(o.name || "offer").replace(/[^\w]+/g, "_"))}/${o.id}`;
 const slim = (o) => ({ id: o.id, name: o.name, value: o.value, amount: o.amount, description: o.description, activated: o.activated, url: offerLink(o) });
 
-// Checkout 51: this week's offers (read-only) against this week's receipts
-// and the things you usually buy. Offers tied to particular chains, and
-// "Buy 2" offers short of the count, are only "possible".
-async function checkoutFiftyOne(recent, preloadedOffers = null, items = null) {
-  const week = c51Week();
-  const offers = preloadedOffers || (await fetchC51Offers()).flatMap(toMatcherOffers);
-  const best = (list) => {
-    const byId = new Map();
-    for (const h of list) {
-      const prev = byId.get(h.offer.id);
-      if (!prev || (prev.level !== "exact" && h.level === "exact")) byId.set(h.offer.id, { ...h, items: [...new Set([...(prev?.items || []), ...h.items])] });
-    }
-    return [...byId.values()];
-  };
-  const limit = (h, qty) => {
-    if (h.offer.storeLimited) return { ...h, level: "possible", why: `Only at select stores${h.offer.storeText ? ` (${h.offer.storeText})` : ""}. ${h.why}` };
-    if (qty != null && qty < h.offer.units) return { ...h, level: "possible", why: `Needs ${h.offer.units} on one receipt; you bought ${qty}. ${h.why}` };
-    return h;
-  };
-  const slimC51 = (o) => ({ id: o.id, name: o.name, value: o.value, amount: o.amount, url: `https://www.checkout51.com/account/offers` });
-
-  const receipts = [];
-  for (const r of recent.filter((r) => Date.parse(r.at) >= week.start)) {
-    const hits = [];
-    for (const o of offers) {
-      let qty = 0, m = null;
-      const items = [];
-      for (const it of r.items || []) {
-        const x = matchItem(it, o);
-        if (!x) continue;
-        items.push(it.name);
-        qty += it.qty >= 1 ? Math.round(it.qty) : 1;
-        if (!m || x.level === "exact") m = x;
-      }
-      if (m) hits.push(limit({ offer: o, level: m.level, why: m.why, items }, qty));
-    }
-    const merged = best(hits).map((h) => ({ ...h, offer: slimC51(h.offer) }));
-    if (merged.length) receipts.push({ receipt: { id: r.id, tx: r.tx, at: r.at, store: r.store, banner: r.banner, host: STORES.find((s) => s.id === r.banner)?.host, total: r.total }, deadline: week.end, hits: merged });
-  }
-  const usual = best(matchUsual(items || usualItems(recent), offers).map((m) => limit(m))).map((m) => ({ ...m, offer: slimC51(m.offer) }));
-  return { weekEnd: week.end, receipts, usual };
-}
-
 // coupons.com printables: the list the printable page loads, saved by
 // content/couponscom.js. Refreshed by opening the page in the background
 // when it's more than 12 hours old.
@@ -305,7 +254,7 @@ async function couponsComOffers() {
   if (fresh(couponsCom)) return couponsCom.offers;
   const tab = await chrome.tabs.create({ url: "https://www.coupons.com/printable", active: false });
   for (let i = 0; i < 40; i++) {
-    await new Promise((r) => setTimeout(r, 500));
+    await wait(500);
     ({ couponsCom } = await chrome.storage.local.get("couponsCom"));
     if (fresh(couponsCom)) break;
   }
@@ -314,71 +263,13 @@ async function couponsComOffers() {
   return couponsCom.offers;
 }
 
-// Barcodes: receipts and coupons.com both drop the check digit, but leading
-// zeros vary (a 10-digit code on the receipt, 11 on the coupon), so compare without them, and
-// also without a trailing check digit in case one side has it.
-const upcKeys = (u) => {
-  const s = String(u || "").replace(/\D/g, "").replace(/^0+/, "");
-  return s.length > 1 ? [s, s.slice(0, -1)] : s ? [s] : [];
-};
-
-// Printable coupons for things you usually buy, matched by barcode only: a
-// coupon's own product list is the final word.
-function matchCouponsCom(offers, items) {
-  const itemKeys = items.map((it) => ({ it, keys: upcKeys(it.upc) })).filter((x) => x.keys.length);
-  const out = [];
-  for (const o of offers.filter((o) => !o.expiration || Date.parse(o.expiration) > Date.now())) {
-    const keys = new Set((o.upcs || []).flatMap(upcKeys));
-    const hit = itemKeys.filter((x) => x.keys.some((k) => keys.has(k))).map((x) => x.it);
-    if (hit.length) {
-      out.push({
-        level: "exact",
-        why: `Barcode on the coupon's product list${o.required > 1 ? `; buy ${o.required}` : ""}`,
-        items: hit.map((it) => it.name),
-        offer: { id: o.id, name: o.name, value: `$${(o.cents / 100).toFixed(2)} off (print)`, amount: o.cents / 100, url: "https://www.coupons.com/printable" },
-      });
-    }
-  }
-  return out.sort((a, b) => b.offer.amount - a.offer.amount);
-}
-
-// Stacks: every deal that applies to one product you buy, across the store's
-// coupons, coupons.com, Checkout 51 and Ibotta (exact matches only).
-function buildStacks(items, sources) {
-  const stacks = [];
-  for (const it of items) {
-    const deals = [];
-    for (const [source, list] of Object.entries(sources)) {
-      // One deal per app: the same Ibotta offer shows up under each store
-      // (Albertsons, Tom Thumb…), and an app pays once per item anyway.
-      let best = null;
-      for (const m of list || []) {
-        if (m.level === "exact" && m.items?.includes(it.name) && (!best || (m.offer.amount || 0) > best.amount)) {
-          best = { source, name: m.offer.name, value: m.offer.value, amount: m.offer.amount || 0, url: m.offer.url };
-        }
-      }
-      if (best) deals.push(best);
-    }
-    if (deals.length) stacks.push({ item: it.name, deals, total: Math.round(deals.reduce((n, d) => n + d.amount, 0) * 100) / 100 });
-  }
-  return stacks.sort((a, b) => b.deals.length - a.deals.length || b.total - a.total);
-}
-
-// Fetch pays points on any receipt scanned in its app within 14 days (35 a
-// week), so this just lists the ones still in time.
-const FETCH_DAYS = 14;
-const fetchList = (recent) => recent
-  .filter((r) => Date.now() - Date.parse(r.at) < FETCH_DAYS * 864e5)
-  .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
-  .map((r) => ({ id: r.id, at: r.at, store: r.store, total: r.total, items: r.items?.length || 0, deadline: Date.parse(r.at) + FETCH_DAYS * 864e5 }));
-
 // Find my rebates: read your receipts, then Checkout 51 (read-only), Fetch
 // (a reminder list) and, only if the user accepted its warning, Ibotta:
 // read each store's Ibotta offers, then add only the offers that exactly
 // match what you buy (before you shop: works with a linked store card) or
 // bought in the last 7 days (scan that receipt in the Ibotta app).
 async function runIbotta(store, auto, foreground, runState) {
-  const isStopped = () => runState?.cancelled || runState?.stoppedStores?.has(store.id);
+  const stopped = () => isStopped(runState, store.id);
   const fail = async (status, message) => { const r = { status, message }; await record(store.id, r); return r; };
   const { riskAccepted, checkedInOrder } = await getSettings();
   const ibottaOn = !!riskAccepted[store.id];
@@ -390,24 +281,24 @@ async function runIbotta(store, auto, foreground, runState) {
   const c51Task = fetchC51Offers().then((raw) => raw.flatMap(toMatcherOffers));
   const ccTask = couponsComOffers();
   const sync = await syncPurchases(checkedInOrder);
-  if (sync.error || isStopped()) {
+  if (sync.error || stopped()) {
     c51Task.catch(() => {});
     ccTask.catch(() => {});
     if (sync.error) return fail(sync.error, sync.error === "stopped" ? sync.message : `${sync.site.name}: ${sync.message}`);
     return fail("stopped", "Stopped.");
   }
   const receipts = sync.receipts;
-  const recent = receipts.filter((r) => Date.now() - Date.parse(r.at) <= PURCHASE_DAYS * 864e5);
+  const recent = receipts.filter((r) => Date.now() - Date.parse(r.at) <= PURCHASE_DAYS * DAY);
 
   // 2. Checkout 51, Fetch and coupons.com.
   await step(2);
   await setLive(store.id, "Checking Checkout 51 and coupons.com…");
   const myItems = usualItems(recent);
   const [c51Res, ccRes] = await Promise.allSettled([c51Task, ccTask]);
-  if (isStopped()) return fail("stopped", "Stopped.");
-  let c51;
-  if (c51Res.status === "fulfilled") c51 = await checkoutFiftyOne(recent, c51Res.value, myItems);
-  else c51 = { error: `Couldn't read Checkout 51's offers: ${c51Res.reason?.message || c51Res.reason}` };
+  if (stopped()) return fail("stopped", "Stopped.");
+  const c51 = c51Res.status === "fulfilled"
+    ? matchC51(recent, c51Res.value, { items: myItems, week: c51Week(), hostOf: (id) => storeById(id)?.host })
+    : { error: `Couldn't read Checkout 51's offers: ${c51Res.reason?.message || c51Res.reason}` };
   const fetchReceipts = fetchList(recent);
   const couponsCom = ccRes.status === "fulfilled"
     ? { usual: matchCouponsCom(ccRes.value, myItems) }
@@ -420,33 +311,35 @@ async function runIbotta(store, auto, foreground, runState) {
     return fail("ok", `Checked ${receipts.length} receipts. ${n ? `${n} to upload to Checkout 51. ` : ""}${fetchReceipts.length} to scan in Fetch. Ibotta is off.`);
   }
 
-  // 3. Which Ibotta store pages: where you shop (receipts) plus checked stores.
-  const storeIds = [...new Set([...recent.map((r) => r.banner), ...checkedInOrder])].filter((id) => ibottaStoreUrl(id));
-  if (!storeIds.length) return fail("error", "None of your stores are on Ibotta yet.");
+  // 3. Which Ibotta store pages: where you shop (receipts) plus checked
+  // stores, by Ibotta retailer id (the first banner's page stands for all).
+  const retailers = new Map(); // retailer id -> [store ids]
+  for (const id of new Set([...recent.map((r) => r.banner), ...checkedInOrder])) {
+    const rid = ibottaRetailerId(id);
+    if (rid) retailers.set(rid, [...(retailers.get(rid) || []), id]);
+  }
+  if (!retailers.size) return fail("error", "None of your stores are on Ibotta yet.");
+  const ibottaPage = (rid, opts) => runStore({ ...store, url: ibottaStoreUrl(retailers.get(rid)[0]) }, auto, foreground, false, opts, runState);
 
-  // 3. Read each store's offers.
+  // Read each store's offers (content/ibotta.js sends them as gbc:offers).
   await step(3);
-  const { ibottaOffers = {} } = await chrome.storage.local.get("ibottaOffers");
-  const rids = [...new Set(storeIds.map(ibottaRetailerId))];
-  for (const rid of rids) {
-    if (isStopped()) return fail("stopped", "Stopped.");
-    const id = storeIds.find((s) => ibottaRetailerId(s) === rid);
-    const r = await runStore({ ...store, url: ibottaStoreUrl(id) }, auto, foreground, false, { mode: "scan" }, runState);
+  for (const rid of retailers.keys()) {
+    if (stopped()) return fail("stopped", "Stopped.");
+    const r = await ibottaPage(rid, { mode: "scan" });
     if (r.status !== "ok") return fail(r.status, r.message);
   }
-  Object.assign(ibottaOffers, (await chrome.storage.local.get("ibottaOffers")).ibottaOffers || {});
-  const offersFor = (banner) => ibottaOffers[ibottaRetailerId(banner)]?.offers || [];
+  const { ibottaOffers = {} } = await chrome.storage.local.get("ibottaOffers");
+  const offersOf = (rid) => ibottaOffers[rid]?.offers || [];
 
   // 4. Match.
   const usual = [];
-  for (const rid of rids) {
-    const banners = storeIds.filter((s) => ibottaRetailerId(s) === rid);
+  for (const [rid, banners] of retailers) {
     const items = usualItems(recent.filter((r) => banners.includes(r.banner)));
-    for (const m of matchUsual(items, ibottaOffers[rid]?.offers || [])) {
-      usual.push({ store: STORES.find((s) => s.id === banners[0])?.name || banners[0], retailerId: rid, level: m.level, why: m.why, items: m.items, offer: slim(m.offer) });
+    for (const m of matchUsual(items, offersOf(rid))) {
+      usual.push({ store: storeById(banners[0])?.name || banners[0], retailerId: rid, level: m.level, why: m.why, items: m.items, offer: slim(m.offer) });
     }
   }
-  const toScan = matchReceipts(recent, offersFor).map((x) => ({
+  const toScan = matchReceipts(recent, (banner) => offersOf(ibottaRetailerId(banner))).map((x) => ({
     ...x,
     retailerId: ibottaRetailerId(x.receipt.banner),
     hits: x.hits.map((h) => ({ level: h.level, why: h.why, items: h.items, offer: slim(h.offer) })),
@@ -454,94 +347,95 @@ async function runIbotta(store, auto, foreground, runState) {
 
   // 5. Add the exact matches that aren't on the list yet, one store page at a time.
   await step(4);
-  const addIds = new Map();
-  const want = (rid, o) => { if (!o.activated) { if (!addIds.has(rid)) addIds.set(rid, new Set()); addIds.get(rid).add(o.id); } };
+  const addIds = new Map(); // retailer id -> Set of offer ids
+  const want = (rid, o) => { if (!o.activated) addIds.set(rid, (addIds.get(rid) || new Set()).add(o.id)); };
   for (const m of usual) if (m.level === "exact") want(m.retailerId, m.offer);
   for (const x of toScan) for (const h of x.hits) if (h.level === "exact") want(x.retailerId, h.offer);
   const sum = { status: "ok", total: 0, already: 0, clipped: 0, failed: 0, savings: 0 };
+  for (const ids of addIds.values()) sum.total += ids.size;
   for (const [rid, ids] of addIds) {
-    if (isStopped()) { sum.status = "stopped"; sum.message = "Stopped."; break; }
-    const id = storeIds.find((s) => ibottaRetailerId(s) === rid);
-    const r = await runStore({ ...store, url: ibottaStoreUrl(id) }, auto, foreground, false, { mode: "add", ids: [...ids] }, runState);
+    if (stopped()) { Object.assign(sum, stoppedResult()); break; }
+    const r = await ibottaPage(rid, { mode: "add", ids: [...ids] });
     sum.clipped += r.clipped || 0;
     sum.failed += r.failed || 0;
     if (r.status !== "ok") { sum.status = r.status; sum.message = r.message; break; }
   }
-  for (const [, ids] of addIds) sum.total += ids.size;
 
   await chrome.storage.local.set({ rebates: { ...base, usual, receipts: toScan, stacks: stacksFor(usual) } });
   // The same offer comes back once per store (Albertsons, Tom Thumb…); count it once.
   const exact = new Set(usual.filter((m) => m.level === "exact").map((m) => `${m.offer.name}|${m.offer.value}`)).size;
   const scans = toScan.filter((x) => x.hits.some((h) => h.level === "exact")).length;
-  sum.message ??= `${exact} rebate${exact === 1 ? "" : "s"} for things you buy` +
+  sum.message ??= `${plural(exact, "rebate")} for things you buy` +
     (sum.clipped ? ` (${sum.clipped} added)` : "") +
-    (scans ? `; ${scans} receipt${scans === 1 ? "" : "s"} to scan in Ibotta` : "") +
+    (scans ? `; ${plural(scans, "receipt")} to scan in Ibotta` : "") +
     ((c51.receipts || []).length ? `; ${c51.receipts.length} for Checkout 51` : "") +
     `; ${fetchReceipts.length} to scan in Fetch.`;
   await record(store.id, sum);
   return sum;
 }
 
+// A tab that's already on the store's run page. Single-page sites keep every
+// screen on one path, so the #route has to match too.
+async function findStoreTab(store) {
+  const { pathname, hash } = new URL(store.url);
+  const route = (h) => h.split("?")[0];
+  return (await chrome.tabs.query({ url: `https://${store.host}/*` })).find((t) => {
+    if (!t.url) return false;
+    const u = new URL(t.url);
+    return u.pathname === pathname && (!hash || route(u.hash) === route(hash));
+  });
+}
+
+// Runs one store in its tab and returns its result. `save` records the
+// result for the popup; Ibotta's store pages (save false) are steps of
+// runIbotta, which records one result for the whole run.
 async function runStore(store, auto, foreground, save = true, opts = {}, runState = null) {
   if (store.id === "ibotta" && save) return runIbotta(store, auto, foreground, runState);
-  if (runState?.cancelled || runState?.stoppedStores?.has(store.id)) {
-    const result = { status: "stopped", message: "Stopped." };
+  const end = async (result) => {
     if (save) await record(store.id, result);
     return result;
-  }
+  };
+  if (isStopped(runState, store.id)) return end(stoppedResult());
+
   // Reuse a tab that's already on the coupon page; never navigate away from
   // whatever else the user has open on that site.
-  // Single-page sites keep every screen on one path, so compare the #route too.
-  const { pathname: path, hash } = new URL(store.url);
-  const route = (h) => h.split("?")[0];
-  const existing = (await chrome.tabs.query({ url: `https://${store.host}/*` }))
-    .find((t) => {
-      if (!t.url) return false;
-      const u = new URL(t.url);
-      return u.pathname === path && (!hash || route(u.hash) === route(hash));
-    });
+  const existing = await findStoreTab(store);
   const tab = existing || await chrome.tabs.create({ url: store.url, active: foreground });
   await setLive(store.id, "Opening page…");
   await waitForLoad(tab.id);
-  if (runState?.cancelled || runState?.stoppedStores?.has(store.id)) {
-    const result = { status: "stopped", message: "Stopped." };
+  if (isStopped(runState, store.id)) {
     if (!existing) chrome.tabs.remove(tab.id).catch(() => {});
-    if (save) await record(store.id, result);
-    return result;
+    return end(stoppedResult());
   }
   // Ibotta sends signed-out visitors (and new devices) to its sign-in site,
   // where the clipper doesn't load.
   const landed = await chrome.tabs.get(tab.id).catch(() => null);
   if (landed?.url && new URL(landed.url).hostname.startsWith("authenticate.")) {
-    const result = { status: "login", message: `Sign in to ${store.name.replace(/ \(.*\)$/, "")} (and finish any check it asks for), then run again.` };
-    if (save) await record(store.id, result);
-    return result;
+    return end({ status: "login", message: `Sign in to ${store.name.replace(/ \(.*\)$/, "")} (and finish any check it asks for), then run again.` });
   }
 
-  const result = await new Promise(async (resolve) => {
+  const result = await new Promise((resolve) => {
     const timer = setTimeout(() => resolve({ status: "error", message: "Timed out." }), RUN_TIMEOUT_MS);
-    pending.set(tab.id, { storeId: store.id, resolve: (r) => { clearTimeout(timer); resolve(r); } });
-    if (!(await startRunner(tab.id, auto, opts))) {
-      pending.delete(tab.id);
-      clearTimeout(timer);
-      resolve({ status: "error", message: "The page didn't load the clipper. Reload it and try again." });
-    }
+    const settle = (r) => { clearTimeout(timer); resolve(r); };
+    pending.set(tab.id, { storeId: store.id, resolve: settle });
+    askTab(tab.id, { type: "gbc-run", auto, opts }, 4).then((ok) => {
+      if (!ok) settle({ status: "error", message: "The page didn't load the clipper. Reload it and try again." });
+    });
   });
   pending.delete(tab.id);
 
   // Leave the tab open when the user has to do something in it.
   if (!existing && auto && result.status === "ok") chrome.tabs.remove(tab.id).catch(() => {});
 
-  if (save) await record(store.id, result);
-  else await clearLive(store.id).then(() => setLive(store.id, result.message || "Next store…"));
-  return result;
+  if (!save) await setLive(store.id, result.message || "Next store…");
+  return end(result);
 }
 
 // Groups stores into lanes (see the top of this file), keeping their order.
 function lanesFor(storeIds) {
   const lanes = new Map();
   for (const id of storeIds) {
-    const store = STORES.find((s) => s.id === id);
+    const store = storeById(id);
     if (!store || !runnable(store)) continue;
     const key = store.drivesPage ? "page" : `api:${store.adapter}`;
     if (!lanes.has(key)) lanes.set(key, []);
@@ -574,7 +468,7 @@ function enqueue(storeIds, auto) {
     const outcomes = [];
     await Promise.all([...lanes].map(async ([key, stores]) => {
       for (const store of stores) {
-        if (runState.cancelled || runState.stoppedStores.has(store.id)) break;
+        if (isStopped(runState, store.id)) break;
         // A manual run brings the page-driving stores to the front, as before;
         // API stores don't need to be seen, so they open behind it.
         const foreground = !auto && (single || key === "page");
@@ -590,7 +484,6 @@ function enqueue(storeIds, auto) {
 }
 
 const NEEDS = { login: "sign in", blocked: "blocked, try later", error: "error", stopped: "stopped" };
-const money = (n) => `$${n.toFixed(2).replace(/\.00$/, "")}`;
 
 // Badge and (after the daily run) a notification summing up the whole run.
 async function finish(outcomes, auto) {
@@ -608,7 +501,7 @@ async function finish(outcomes, auto) {
   const lines = [];
   if (clipped) {
     const perStore = outcomes.filter((o) => o.result.clipped).map((o) => `${o.store.name} ${o.result.clipped}`);
-    lines.push(`Clipped ${clipped} coupon${clipped === 1 ? "" : "s"}${savings ? ` (at least ${money(savings)} off)` : ""}: ${perStore.join(", ")}.`);
+    lines.push(`Clipped ${plural(clipped, "coupon")}${savings ? ` (at least ${money(savings)} off)` : ""}: ${perStore.join(", ")}.`);
   }
   if (attention.length) {
     lines.push(`Needs you: ${attention.map((o) => `${o.store.name} (${NEEDS[o.result.status] || o.result.status})`).join(", ")}.`);
@@ -704,8 +597,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 // was cut off (Chrome stopped the worker, or the extension was reloaded).
 async function clearInterrupted() {
   const { live } = await chrome.storage.local.get("live");
-  if (!isLiveMap(live) || activeBatches.size) return;
-  for (const id of Object.keys(live)) await record(id, { status: "error", message: "Interrupted. Press run again." });
+  if (!live || activeBatches.size) return;
+  for (const id of Object.keys(liveMap(live))) await record(id, { status: "error", message: "Interrupted. Press run again." });
   await chrome.storage.local.set({ live: null });
 }
 clearInterrupted();
@@ -722,7 +615,7 @@ function stopRuns(storeId = null) {
     setTimeout(() => {
       if (pending.get(tabId) === entry) {
         pending.delete(tabId);
-        entry.resolve({ status: "stopped", message: "Stopped." });
+        entry.resolve(stoppedResult());
       }
     }, 1500);
   }
@@ -737,7 +630,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   const entry = pending.get(tabId);
   if (entry) {
     pending.delete(tabId);
-    entry.resolve({ status: "stopped", message: "Stopped (tab closed)." });
+    entry.resolve(stoppedResult("Stopped (tab closed)."));
   }
   const purchase = pendingPurchases.get(tabId);
   if (purchase) {
@@ -746,13 +639,12 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   }
 });
 
+// Prefills for the Checkout 51 and coupons.com pages last 30 minutes.
 async function clearStaleTemp() {
-  const { c51Prefill, ccPrefill } = await chrome.storage.local.get(["c51Prefill", "ccPrefill"]);
-  const stale = (p) => p && (!p.at || Date.now() - p.at > 30 * 60 * 1000);
-  const drop = [];
-  if (stale(c51Prefill)) drop.push("c51Prefill");
-  if (stale(ccPrefill)) drop.push("ccPrefill");
-  if (drop.length) await chrome.storage.local.remove(drop);
+  const keys = ["c51Prefill", "ccPrefill"];
+  const temp = await chrome.storage.local.get(keys);
+  const stale = keys.filter((k) => temp[k] && (!temp[k].at || Date.now() - temp[k].at > 30 * 60 * 1000));
+  if (stale.length) await chrome.storage.local.remove(stale);
 }
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
@@ -760,16 +652,13 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
   const { checkedInOrder, dailyHour } = await getSettings();
   // A one-off alarm is gone once it fires; set tomorrow's.
   if (dailyHour != null) chrome.alarms.create(DAILY_ALARM, { when: nextAt(dailyHour) });
-  enqueue(checkedInOrder.filter((id) => !STORES.find((s) => s.id === id)?.noDaily), true);
+  enqueue(checkedInOrder.filter((id) => !storeById(id)?.noDaily), true);
 });
 
-chrome.runtime.onInstalled.addListener(() => {
+function onBoot() {
   chrome.storage.local.set({ live: null });
   clearStaleTemp();
   syncAlarm();
-});
-chrome.runtime.onStartup.addListener(() => {
-  chrome.storage.local.set({ live: null });
-  clearStaleTemp();
-  syncAlarm();
-});
+}
+chrome.runtime.onInstalled.addListener(onBoot);
+chrome.runtime.onStartup.addListener(onBoot);

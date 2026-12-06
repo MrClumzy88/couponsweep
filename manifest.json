@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "CouponSweep – Auto Coupon Clipper for Kroger, H-E-B, CVS & More",
   "short_name": "CouponSweep",
-  "version": "0.8.7",
+  "version": "0.8.8",
   "description": "Automatically clip every digital coupon on Kroger, H-E-B, Target, Walmart, CVS, Walgreens, BJ’s, Safeway and more in one click.",
   "icons": {
     "16": "icons/icon-16.png",
@@ -339,6 +339,7 @@
         "https://www.checkout51.com/account/upload*"
       ],
       "js": [
+        "content/note.js",
         "content/checkout51.js"
       ],
       "run_at": "document_idle"
@@ -385,6 +386,7 @@
         "https://www.coupons.com/*"
       ],
       "js": [
+        "content/note.js",
         "content/couponscom.js"
       ],
       "run_at": "document_start"

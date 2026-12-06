@@ -83,9 +83,7 @@
       // rewards come from a different feed, so nothing here spends points.
       const all = (Array.isArray(raw) ? raw : Object.values(raw || {})).filter((o) => o?.offerId && !o.deleted);
 
-      const todo = all
-        .filter((o) => o.status !== "C")
-        .sort((a, b) => ctx.dollarsOff(b) - ctx.dollarsOff(a));
+      const todo = ctx.biggestFirst(all.filter((o) => o.status !== "C"), ctx.dollarsOff);
       ctx.found(all.length, all.length - todo.length);
 
       for (const o of todo) {

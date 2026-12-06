@@ -160,6 +160,9 @@ manifest.json        Chrome extension manifest (MV3)
 background.js        Opens store tabs, runs stores (different sites side by side), saves results
 stores.js            The list of supported stores
 popup.html/.js/.css  The toolbar popup
+rebates.html, rebates-page.js, rebate-todos.js  The rebates page and its to-do list
+matcher.js           Matches receipts to Ibotta, Checkout 51 and coupons.com offers
+util.js              Small helpers shared by the background and the pages
 icons/              Extension icons (icon.svg is the source)
 scripts/check.mjs    Checks run on every pull request
 scripts/build-pages.mjs  Builds the help website in docs/ from stores.js
@@ -175,7 +178,11 @@ content/<store>.js   One adapter per store
 2. Write `content/<id>.js`, which calls `window.__gbc.register({ id, name, isCouponPage, run })`.
    In `run(ctx)`, list the offers, call `ctx.found(total, alreadyClipped)`, then
    call `ctx.clip(async () => …returns true on success…, [minPause, maxPause], dollarValue)`
-   once per offer (`ctx.dollarsOff(text)` reads the value from "$1 off" text).
+   once per offer (`ctx.dollarsOff(text)` reads the value from "$1 off" text;
+   `ctx.biggestFirst(list, value)` puts the most valuable offers first).
+   Adapters that press the page's own buttons can use `ctx.scrollToLoad(count)`
+   for pages that load more as you scroll and `ctx.cardText(button)` for a
+   coupon's text (see `content/walgreens.js`).
    Throw `ctx.fail("login" | "blocked" | "error", "message for the user")` to stop.
 3. Add the site to `host_permissions` and `content_scripts` in `manifest.json`.
 4. Run `node scripts/build-pages.mjs` to add the store's help page, then `node scripts/check.mjs`.

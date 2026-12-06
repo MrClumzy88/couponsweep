@@ -1,5 +1,6 @@
-import { STORES, sortStores } from "./stores.js";
+import { STORES, storeById, sortStores } from "./stores.js";
 import { summary, day } from "./rebate-todos.js";
+import { ago, money, plural, liveMap, saveSettings, watchStorage } from "./util.js";
 
 const mine = document.getElementById("stores");
 const more = document.getElementById("more-stores");
@@ -29,32 +30,11 @@ const notice = document.getElementById("notice");
 // is set; see ROADMAP.md.
 const DONATE_URL = "";
 if (DONATE_URL) Object.assign(document.getElementById("donate"), { href: DONATE_URL, hidden: false });
-const rows = {};
+const rows = {}; // store id -> { li, enabled, pin, result, run }
 let settings = {};
-
-function ago(ts) {
-  const m = Math.round((Date.now() - ts) / 60000);
-  if (m < 1) return "just now";
-  if (m < 60) return `${m} min ago`;
-  const h = Math.round(m / 60);
-  return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
-}
-
-function saveSettings(patch) {
-  settings = { ...settings, ...patch };
-  chrome.storage.local.set({ settings });
-  chrome.runtime.sendMessage({ type: "settings-changed" });
-}
+const save = (patch) => { settings = saveSettings(settings, patch); };
 
 const isMine = (s) => !s.comingSoon && (settings.enabled?.[s.id] || settings.pinned?.[s.id]);
-
-// Background versions before 0.8 stored { store, text }; now it's { storeId: text }.
-function liveMap(live) {
-  if (!live || typeof live !== "object") return {};
-  return "store" in live && "text" in live ? { [live.store]: live.text } : live;
-}
-
-const money = (n) => `$${n.toFixed(2).replace(/\.00$/, "")}`;
 
 // "This month: 312 coupons clipped, at least $187 off."
 function renderMonth(history = []) {
@@ -65,7 +45,7 @@ function renderMonth(history = []) {
   const clipped = runs.reduce((n, h) => n + (h.clipped || 0), 0);
   const savings = runs.reduce((n, h) => n + (h.savings || 0), 0);
   month.hidden = !clipped;
-  month.textContent = `This month: ${clipped} coupon${clipped === 1 ? "" : "s"} clipped` +
+  month.textContent = `This month: ${plural(clipped, "coupon")} clipped` +
     (savings >= 1 ? `, at least ${money(savings)} off.` : ".");
   month.title = "Coupons CouponSweep clipped this month. The dollar amount only counts coupons that show a plain \"$ off\" value, so the real figure is higher.";
 }
@@ -80,24 +60,23 @@ function render({ results = {}, live: running, history, rebates, rebateDone }) {
   for (const s of ordered) {
     const row = rows[s.id];
     if (!row) continue; // Rebate apps (Ibotta) live on the rebates page.
-    const on = !!settings.enabled?.[s.id] && !s.comingSoon;
     const pinned = !!settings.pinned?.[s.id];
-    row.querySelector(".enabled").checked = on;
-    row.querySelector(".enabled").disabled = !!s.comingSoon;
-    row.querySelector(".pin").setAttribute("aria-pressed", String(pinned));
-    row.querySelector(".pin").title = pinned ? "Unpin" : "Pin to top";
-    row.draggable = isMine(s);
-    (isMine(s) ? mine : more).append(row);
-    if (isMine(s)) count++;
+    const own = isMine(s);
+    row.enabled.checked = !!settings.enabled?.[s.id] && !s.comingSoon;
+    row.enabled.disabled = !!s.comingSoon;
+    row.pin.setAttribute("aria-pressed", String(pinned));
+    row.pin.title = pinned ? "Unpin" : "Pin to top";
+    row.li.draggable = own;
+    (own ? mine : more).append(row.li);
+    if (own) count++;
 
     const r = results[s.id];
-    const p = row.querySelector(".result");
     const running = s.id in now;
-    p.className = `result ${running ? "running" : r?.status || ""}`;
-    p.textContent = s.comingSoon ? "In development."
+    row.result.className = `result ${running ? "running" : r?.status || ""}`;
+    row.result.textContent = s.comingSoon ? "In development."
       : running ? now[s.id]
       : r ? `${r.message} · ${ago(r.at)}` : "Not run yet.";
-    row.querySelector(".run").disabled = busy || !!s.comingSoon || !settings.acknowledged;
+    row.run.disabled = busy || !!s.comingSoon || !settings.acknowledged;
   }
   empty.hidden = count > 0;
   if (!count) moreBox.open = true;
@@ -118,7 +97,7 @@ function render({ results = {}, live: running, history, rebates, rebateDone }) {
     : `↻ Try the ${stopped.length} stores that stopped again`;
   retry.title = `Sign in or finish any check the store asked for first. ${stopped.map((s) => s.name).join(", ")}`;
   live.hidden = !busy;
-  const names = Object.keys(now).map((id) => STORES.find((s) => s.id === id)?.name || id);
+  const names = Object.keys(now).map((id) => storeById(id)?.name || id);
   if (busy) live.textContent = `Working on ${names.join(", ")}…`;
   applyStoreFilter();
   renderMonth(history);
@@ -127,10 +106,10 @@ function render({ results = {}, live: running, history, rebates, rebateDone }) {
 
 function applyStoreFilter() {
   const query = (storeFilter.value || "").trim().toLowerCase();
-  for (const s of STORES.filter((x) => !x.rebate)) {
+  for (const s of STORES) {
     const row = rows[s.id];
     if (!row) continue;
-    row.hidden = !isMine(s) && !!query && !s.name.toLowerCase().includes(query) && !s.host.toLowerCase().includes(query);
+    row.li.hidden = !isMine(s) && !!query && !s.name.toLowerCase().includes(query) && !s.host.toLowerCase().includes(query);
   }
 }
 
@@ -143,7 +122,7 @@ function renderRebatesCard(rebates, rebateDone, running) {
   const s = summary(rebates, rebateDone);
   document.getElementById("rebates-summary").textContent = running ? running
     : !s ? "Find cash back on what you buy"
-    : `${s.open ? `${s.open} to do` : "Nothing to do"}${s.deals ? ` · ${s.deals} deal${s.deals === 1 ? "" : "s"} on your usual items` : ""}${s.stacks ? ` (${s.stacks} stack${s.stacks === 1 ? "" : "s"})` : ""}`;
+    : `${s.open ? `${s.open} to do` : "Nothing to do"}${s.deals ? ` · ${plural(s.deals, "deal")} on your usual items` : ""}${s.stacks ? ` (${plural(s.stacks, "stack")})` : ""}`;
 }
 
 // "This receipt": on an Albertsons-family receipt-details page (the click on
@@ -223,37 +202,38 @@ mine.addEventListener("drop", (e) => {
   // Only the order changes; pinned stores still sort above unpinned ones.
   const ids = [...mine.children].map((el) => el.dataset.id).filter((id) => id !== dragId);
   ids.splice(ids.indexOf(li.dataset.id) + (after ? 1 : 0), 0, dragId);
-  saveSettings({ order: ids });
+  save({ order: ids });
 });
 
 // ── Rows ─────────────────────────────────────────────────────────────────
 for (const s of STORES.filter((s) => !s.rebate)) {
-  const row = tpl.content.firstElementChild.cloneNode(true);
-  row.dataset.id = s.id;
-  const link = row.querySelector(".store-link");
+  const li = tpl.content.firstElementChild.cloneNode(true);
+  li.dataset.id = s.id;
+  const link = li.querySelector(".store-link");
   link.textContent = s.name;
   link.href = s.url;
   link.title = `Open ${s.name} coupons`;
-  row.querySelector(".enabled").addEventListener("change", (e) => {
-    saveSettings({ enabled: { ...settings.enabled, [s.id]: e.target.checked } });
+  const row = { li, enabled: li.querySelector(".enabled"), pin: li.querySelector(".pin"), result: li.querySelector(".result"), run: li.querySelector(".run") };
+  row.enabled.addEventListener("change", (e) => {
+    save({ enabled: { ...settings.enabled, [s.id]: e.target.checked } });
   });
-  row.querySelector(".pin").addEventListener("click", () => {
+  row.pin.addEventListener("click", () => {
     const pinned = { ...settings.pinned };
     if (pinned[s.id]) delete pinned[s.id];
     else pinned[s.id] = true;
-    saveSettings({ pinned });
+    save({ pinned });
   });
-  row.querySelector(".run").addEventListener("click", () => chrome.runtime.sendMessage({ type: "run", store: s.id }));
+  row.run.addEventListener("click", () => chrome.runtime.sendMessage({ type: "run", store: s.id }));
   rows[s.id] = row;
 }
 runAll.addEventListener("click", () => chrome.runtime.sendMessage({ type: "run" }));
 stopBtn.addEventListener("click", () => chrome.runtime.sendMessage({ type: "stop" }));
 retry.addEventListener("click", () => chrome.runtime.sendMessage({ type: "run", stores: retryIds }));
 storeFilter.addEventListener("input", applyStoreFilter);
-daily.addEventListener("change", () => saveSettings({ daily: daily.checked }));
-dailyHour.addEventListener("change", () => saveSettings({ dailyHour: dailyHour.value === "" ? null : Number(dailyHour.value) }));
-notify.addEventListener("change", () => saveSettings({ notify: notify.checked }));
-document.getElementById("accept").addEventListener("click", () => saveSettings({ acknowledged: true }));
+daily.addEventListener("change", () => save({ daily: daily.checked }));
+dailyHour.addEventListener("change", () => save({ dailyHour: dailyHour.value === "" ? null : Number(dailyHour.value) }));
+notify.addEventListener("change", () => save({ notify: notify.checked }));
+document.getElementById("accept").addEventListener("click", () => save({ acknowledged: true }));
 
 // ── "Update available" notice ─────────────────────────────────────────────
 // Installs from GitHub don't update themselves, so the popup compares this
@@ -289,10 +269,7 @@ async function checkForUpdate() {
 }
 checkForUpdate();
 
-const refresh = async () => {
-  const data = await chrome.storage.local.get(["settings", "results", "live", "history", "rebates", "rebateDone"]);
+watchStorage(["settings", "results", "live", "history", "rebates", "rebateDone"], (data) => {
   settings = data.settings || {};
   render(data);
-};
-chrome.storage.onChanged.addListener(refresh);
-refresh();
+});

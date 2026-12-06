@@ -65,9 +65,7 @@
       }
 
       const all = [...coupons.values()];
-      const todo = all
-        .filter((c) => !c.addedToCard && c.canBeAddedToCard !== false)
-        .sort((a, b) => (Number(b.savings) || 0) - (Number(a.savings) || 0));
+      const todo = ctx.biggestFirst(all.filter((c) => !c.addedToCard && c.canBeAddedToCard !== false), (c) => Number(c.savings) || 0);
       ctx.found(all.length, all.length - todo.length);
 
       let failStreak = 0;
