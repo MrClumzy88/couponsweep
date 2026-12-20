@@ -36,6 +36,9 @@ page at run time.
   background and the pages are in `util.js` (new root files must also go on
   the `cp` line in release.yml). Page-driving adapters use
   `ctx.scrollToLoad`, `ctx.cardText` and `ctx.biggestFirst` from runner.js.
+- Run `node --test scripts/behavior.mjs` on Node 22 alongside the static checks.
+  The runner reports `partial` for failed clips and Kroger reports `full`
+  with the remaining count. The next run always checks the live list again.
 - Testing without real accounts (2026-12-06): Playwright (Python) can load the
   unpacked extension in headless Chromium (`launch_persistent_context` with
   `--load-extension`) and fake each site with `context.route`. Add
@@ -82,7 +85,7 @@ page at run time.
   `button[id^="clip"]` with aria-label "Clip coupon"/"Clip rebate"; success =
   the button disappears. Accounts hold 200 clipped coupons
   (`/offers/v1/svc/coupons/clipped` → `summary.maxClippingLimit`), so the
-  adapter clips the largest "$" amount in the card text first.
+  adapter clips the largest recognized discount in the card text first.
 - **BJ's** (`content/bjs.js`): list = `api.bjs.com/digital/live/api/v1.0/member/available/offers`;
   clip = GET `…/v1.0/store/<club>/coupons/activate?offerId=…` with the site's
   auth, so the adapter drives the page: `/myCoupons` loads 60 more per scroll;

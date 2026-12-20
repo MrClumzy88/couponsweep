@@ -25,7 +25,7 @@
 
       await ctx.scrollToLoad(() => clipButtons().length, { label: "to clip so far" });
 
-      const todo = ctx.biggestFirst(clipButtons(), (b) => ctx.maxDollars(ctx.cardText(b)));
+      const todo = ctx.biggestFirst(clipButtons(), (b) => ctx.dollarsOff(ctx.cardText(b)));
       const todoSet = new Set(todo);
       const clippedButtons = [...document.querySelectorAll('button[id^="clip"]')].filter((b) => !todoSet.has(b)).length;
       const already = clippedButtons || [...document.querySelectorAll("span, div, p")]

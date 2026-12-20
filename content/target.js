@@ -46,7 +46,7 @@
   async function getJson(url, ctx) {
     const r = await fetch(url, { credentials: "include" });
     const text = await r.text();
-    if (r.status === 435 || /px-captcha/.test(text)) {
+    if (r.status === 429 || r.status === 435 || /px-captcha/.test(text)) {
       throw ctx.fail("blocked", "Target wants a quick human check. Reload the deals page, complete it if asked, then run again.");
     }
     if (!r.ok) throw ctx.fail("error", `Target's offer list failed (HTTP ${r.status}).`);
@@ -106,6 +106,7 @@
             headers: { Authorization: cfg.clientKey, "x-api-key": cfg.apiKey },
           });
           if (r.status === 401 || r.status === 403) throw ctx.fail("login", "Sign in to target.com first, then run again.");
+          if (r.status === 429) throw ctx.fail("blocked", "Target asked to slow down. Try later.");
           if (r.status === 435) throw ctx.fail("blocked", "Target wants a quick human check. Reload the deals page, complete it if asked, then run again.");
           if (!r.ok) console.log("[CouponSweep] Target save failed", o.id, r.status, await r.text().catch(() => ""));
           return r.ok;

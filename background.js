@@ -425,7 +425,7 @@ async function runStore(store, auto, foreground, save = true, opts = {}, runStat
   pending.delete(tab.id);
 
   // Leave the tab open when the user has to do something in it.
-  if (!existing && auto && result.status === "ok") chrome.tabs.remove(tab.id).catch(() => {});
+  if (!existing && auto && ["ok", "full"].includes(result.status)) chrome.tabs.remove(tab.id).catch(() => {});
 
   if (!save) await setLive(store.id, result.message || "Next store…");
   return end(result);
@@ -468,11 +468,20 @@ function enqueue(storeIds, auto) {
     const outcomes = [];
     await Promise.all([...lanes].map(async ([key, stores]) => {
       for (const store of stores) {
-        if (isStopped(runState, store.id)) break;
+        if (runState.cancelled) break;
+        if (runState.stoppedStores.has(store.id)) continue;
         // A manual run brings the page-driving stores to the front, as before;
         // API stores don't need to be seen, so they open behind it.
         const foreground = !auto && (single || key === "page");
-        outcomes.push({ store, result: await runStore(store, auto, foreground, true, {}, runState) });
+        let result;
+        try {
+          result = await runStore(store, auto, foreground, true, {}, runState);
+        } catch (error) {
+          console.error("[CouponSweep]", store.id, error);
+          result = { status: "error", message: "Couldn't finish this store. Please try again." };
+          await record(store.id, result);
+        }
+        outcomes.push({ store, result });
       }
     }));
     // Report in the popup's order, not the order the lanes finished in.
@@ -489,7 +498,12 @@ const NEEDS = { login: "sign in", blocked: "blocked, try later", error: "error",
 async function finish(outcomes, auto) {
   const clipped = outcomes.reduce((n, o) => n + (o.result.clipped || 0), 0);
   const savings = outcomes.reduce((n, o) => n + (o.result.savings || 0), 0);
-  const attention = outcomes.filter((o) => o.result.status !== "ok");
+  const attention = outcomes.filter(({ result }) => result.status !== "ok" || result.failed);
+  const reason = (r) => {
+    if (r.status === "full") return "card full, " + r.remaining + " unclipped";
+    if (r.failed && ["ok", "partial"].includes(r.status)) return r.failed + " failed";
+    return NEEDS[r.status] || r.status;
+  };
 
   // "!" (not just a colour) when a store needs the user.
   chrome.action.setBadgeBackgroundColor({ color: attention.length ? "#b45309" : "#16a34a" });
@@ -501,15 +515,15 @@ async function finish(outcomes, auto) {
   const lines = [];
   if (clipped) {
     const perStore = outcomes.filter((o) => o.result.clipped).map((o) => `${o.store.name} ${o.result.clipped}`);
-    lines.push(`Clipped ${plural(clipped, "coupon")}${savings ? ` (at least ${money(savings)} off)` : ""}: ${perStore.join(", ")}.`);
+    lines.push(`Clipped ${plural(clipped, "coupon")}${savings ? ` (${money(savings)} face value)` : ""}: ${perStore.join(", ")}.`);
   }
   if (attention.length) {
-    lines.push(`Needs you: ${attention.map((o) => `${o.store.name} (${NEEDS[o.result.status] || o.result.status})`).join(", ")}.`);
+    lines.push(`Check results: ${attention.map((o) => `${o.store.name} (${reason(o.result)})`).join(", ")}.`);
   }
   chrome.notifications?.create(NOTIFICATION, {
     type: "basic",
     iconUrl: "icons/icon-128.png",
-    title: attention.length ? "CouponSweep: a store needs you" : "CouponSweep daily run done",
+    title: attention.length ? "CouponSweep: check store results" : "CouponSweep daily run done",
     message: lines.join("\n"),
     priority: 0,
   });
@@ -649,7 +663,8 @@ async function clearStaleTemp() {
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name !== DAILY_ALARM) return;
-  const { checkedInOrder, dailyHour } = await getSettings();
+  const { checkedInOrder, dailyHour, daily } = await getSettings();
+  if (!daily) return;
   // A one-off alarm is gone once it fires; set tomorrow's.
   if (dailyHour != null) chrome.alarms.create(DAILY_ALARM, { when: nextAt(dailyHour) });
   enqueue(checkedInOrder.filter((id) => !storeById(id)?.noDaily), true);

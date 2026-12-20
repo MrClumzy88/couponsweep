@@ -82,7 +82,7 @@
           if (r.ok) return true;
           const text = await r.text().catch(() => "");
           // 422 TooManyCouponsOnCard: "This card already been loaded with maximum number of coupons."
-          if (/TooManyCouponsOnCard|maximum number of coupons/i.test(text)) throw ctx.fail("ok", "Your Kroger card is full (Kroger limits how many coupons it holds). The most valuable ones were clipped first.");
+          if (/TooManyCouponsOnCard|maximum number of coupons/i.test(text)) throw ctx.fail("full", "Your Kroger card is full.");
           console.log("[CouponSweep] Kroger clip failed", c.id, r.status, text);
           return false;
         }, [600, 1200], Number(c.savings) || ctx.dollarsOff(c));

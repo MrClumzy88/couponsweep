@@ -20,6 +20,7 @@
   // string fields).
   const OFF = [
     /\$\s?(\d{1,3}(?:\.\d{1,2})?)\s*(?:off|extrabucks|(?:in\s+)?walmart cash)\b/i,
+    /\b(?:get|earn)\s+\$\s?(\d{1,3}(?:\.\d{1,2})?)\s+(?:back|(?:in\s+)?walgreens cash)\b/i,
     /\bsave\s+\$\s?(\d{1,3}(?:\.\d{1,2})?)/i,
   ];
   function dollarsOff(...sources) {
@@ -195,6 +196,7 @@
       async clip(fn, gap = [400, 900], value = 0) {
         if (stopRequested) throw new StopRun("stopped", "Stopped.");
         await sleep(between(gap[0], gap[1]));
+        ctx.checkStop();
         let ok = false;
         try { ok = await fn(); } catch (e) { if (e instanceof StopRun) throw e; console.log("[CouponSweep] clip error", e); }
         if (ok) {
@@ -248,13 +250,12 @@
         }
         return "";
       },
-      // The biggest "$X" in some text, or 0; for sorting coupons by value.
-      maxDollars: (text) => Math.max(0, ...[...text.matchAll(/\$(\d+(?:\.\d\d)?)/g)].map((m) => Number(m[1]))),
     };
 
     try {
       report("Looking up offers…");
       await adapter.run(ctx);
+      if (result.failed) result.status = "partial";
       const left = result.total - result.already;
       result.message = ctx.summary || (left === 0
         ? `All ${result.total} offers were already clipped.`
@@ -262,6 +263,10 @@
     } catch (e) {
       if (e instanceof StopRun) {
         result.status = e.status;
+        if (e.status === "full") {
+          result.remaining = Math.max(0, result.total - result.already - result.clipped);
+          e.message += " " + result.remaining + " still unclipped.";
+        }
         result.message = result.clipped ? `Clipped ${result.clipped}. ${e.message}` : e.message;
       } else {
         result.status = "error";

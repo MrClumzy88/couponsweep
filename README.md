@@ -23,7 +23,7 @@ and sends nothing anywhere except to the store itself.
 
 - **Clip all coupons at once.** One run clips every available coupon, often hundreds per store, while you do something else.
 - **One button for every store.** Check the stores you shop at and click *Clip all checked stores*, or let it run once a day. Different stores run side by side, so *Clip all* finishes sooner.
-- **See what you saved.** The popup keeps a running total for the month ("This month: 312 coupons clipped, at least $187 off"), and the daily run sends a short summary, including any store that needs you to sign in again.
+- **Track clipped offers.** The popup shows how many coupons you clipped this month and their estimated face value. Actual savings depend on what you redeem. Daily summaries flag failed clips and full cards.
 - **Smart about limits.** Where a store caps how many coupons a card can hold (Kroger, Walgreens), the biggest savings get clipped first.
 - **Never sees your password, and you can check.** It works in the session you're already signed in with. No account, no servers, no tracking, and the code is all here. See the [privacy policy](PRIVACY.md).
 - **Gentle on your account.** One coupon at a time with pauses, and it stops the moment a store pushes back.

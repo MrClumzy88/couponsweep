@@ -13,7 +13,7 @@ const stopBtn = document.getElementById("stop");
 const retry = document.getElementById("retry");
 const storeFilter = document.getElementById("store-filter");
 // Checked stores whose last run stopped on something the user can fix.
-const NEEDS_USER = new Set(["login", "blocked", "error"]);
+const NEEDS_USER = new Set(["login", "blocked", "error", "partial"]);
 let retryIds = [];
 const daily = document.getElementById("daily");
 const dailyHour = document.getElementById("daily-hour");
@@ -36,7 +36,6 @@ const save = (patch) => { settings = saveSettings(settings, patch); };
 
 const isMine = (s) => !s.comingSoon && (settings.enabled?.[s.id] || settings.pinned?.[s.id]);
 
-// "This month: 312 coupons clipped, at least $187 off."
 function renderMonth(history = []) {
   const start = new Date();
   start.setDate(1);
@@ -46,8 +45,8 @@ function renderMonth(history = []) {
   const savings = runs.reduce((n, h) => n + (h.savings || 0), 0);
   month.hidden = !clipped;
   month.textContent = `This month: ${plural(clipped, "coupon")} clipped` +
-    (savings >= 1 ? `, at least ${money(savings)} off.` : ".");
-  month.title = "Coupons CouponSweep clipped this month. The dollar amount only counts coupons that show a plain \"$ off\" value, so the real figure is higher.";
+    (savings >= 1 ? `, ${money(savings)} face value.` : ".");
+  month.title = "Estimated value of clipped offers with a known amount. Actual savings depend on redemption.";
 }
 
 function render({ results = {}, live: running, history, rebates, rebateDone }) {
