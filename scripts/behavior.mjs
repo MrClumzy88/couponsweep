@@ -259,6 +259,30 @@ test("cancelled tab startup cannot reload or send a late run", async () => {
   assert.equal(reloads, 0);
 });
 
+test("progress updates use a single initial read and preserve concurrent changes", async () => {
+  let notify, complete, reads = 0;
+  const chrome = { storage: {
+    onChanged: { addListener: fn => { notify = fn; } },
+    local: { get: () => { reads++; return new Promise(resolve => { complete = resolve; }); } },
+  } };
+  const watch = vm.runInNewContext(source("util.js").replace(/^export /gm, "") + "\nwatchStorage", { chrome });
+  const updates = [];
+  const ready = watch(["live", "history"], (data, keys) => updates.push({ data, keys }));
+  notify({ live: { newValue: 1 } }, "local");
+  complete({ live: 0, history: ["previous"] });
+  await ready;
+  for (let i = 2; i <= 100; i++) notify({ live: { newValue: i } }, "local");
+  notify({ live: { newValue: 101 } }, "sync");
+  notify({ other: { newValue: 102 } }, "local");
+  notify({ live: { oldValue: 100 } }, "local");
+  assert.equal(reads, 1);
+  assert.equal(updates.length, 101);
+  assert.equal(updates[0].data.live, 1);
+  assert.equal(updates[99].data.live, 100);
+  assert.equal(updates[100].data.live, undefined);
+  assert.equal(updates[100].data.history[0], "previous");
+});
+
 test("one stopped or broken store leaves other stores and summary intact", async () => {
   const calls = [], badges = [], notices = [];
   const event = { addListener() {} };

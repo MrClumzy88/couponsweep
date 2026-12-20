@@ -293,7 +293,12 @@ function render() {
   renderApps();
 }
 
-watchStorage(["settings", "rebates", "results", "live", "rebateDone", "rebateStep"], (d) => {
+watchStorage(["settings", "rebates", "results", "live", "rebateDone", "rebateStep"], (d, changed) => {
+  const previous = running();
   state = { settings: d.settings || {}, rebates: d.rebates || null, results: d.results || {}, live: d.live || null, rebateDone: d.rebateDone || {}, rebateStep: d.rebateStep || null };
+  if (changed.every(key => key === "live" || key === "rebateStep")) {
+    if (previous !== running() || changed.includes("rebateStep")) renderHeader();
+    return;
+  }
   render();
 });
