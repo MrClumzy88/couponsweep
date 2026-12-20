@@ -8,7 +8,8 @@ import { STORES, sortStores } from "./stores.js";
 import { ibottaStoreUrl, IBOTTA_ALL_GROCERY, CHECKOUT51, FETCH } from "./rebates.js";
 import { C51_UPLOAD } from "./checkout51.js";
 import { buildTodos, day } from "./rebate-todos.js";
-import { ago, plural, liveMap, saveSettings, watchStorage } from "./util.js";
+import { buildStacks, usualItems, receiptInsights } from "./matcher.js";
+import { money, ago, plural, liveMap, saveSettings, watchStorage } from "./util.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter((k) => k != null)); return e; };
@@ -95,22 +96,73 @@ function renderTodos() {
 // ── Before you shop ──────────────────────────────────────────────────────
 const SOURCES = ["coupons.com", "Checkout 51", "Ibotta"];
 const title = (s) => s.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+let receiptItems = [];
+$("compare").addEventListener("change", e => {
+  const compare = e.target.checked;
+  save({ priorities: { ...state.settings.priorities, compare } });
+  if (!compare) chrome.runtime.sendMessage({ type: "clear-comparisons" });
+});
+
 function renderStacks() {
-  const stacks = state.rebates?.stacks || [];
+  const compare = !!state.settings.priorities?.compare;
+  $("compare").checked = compare;
+  $("digital-heading").hidden = !compare;
+  const digital = [];
+  if (compare) for (const store of STORES) {
+    if (!state.settings.enabled?.[store.id]) continue;
+    for (const hit of state.results[store.id]?.matches || []) {
+      if (hit.until > Date.now()) digital.push({
+        level: "exact", upcs: [hit.upc], store: store.name,
+        offer: { name: "Seen on card", url: store.url, amount: hit.amount, value: money(hit.amount) + " off" },
+      });
+    }
+  }
+  const r = state.rebates;
+  const stacks = digital.length ? buildStacks(receiptItems, {
+    Store: digital, "coupons.com": r?.couponsCom?.usual, "Checkout 51": r?.c51?.usual, Ibotta: r?.usual,
+  }) : r?.stacks || [];
   $("stacks-empty").hidden = !!stacks.length || !state.rebates;
   $("stacks").hidden = !stacks.length;
   $("stacks").tBodies[0].replaceChildren(...stacks.map((s) => {
-    const cells = SOURCES.map((src) => {
+    const cells = (compare ? ["Store", ...SOURCES] : SOURCES).map((src) => {
       const deals = s.deals.filter((d) => d.source === src);
       if (!deals.length) {
         return src === "Ibotta" && !ibottaOn() ? el("td", {}, el("span", { className: "off", textContent: "off" })) : el("td", {}, el("span", { className: "none", textContent: "—" }));
       }
-      return el("td", {}, ...deals.flatMap((d, i) => [i ? el("br") : null, el("a", { href: d.url, target: "_blank", rel: "noopener", textContent: d.value, title: d.name })]).filter(Boolean));
+      return el("td", {}, ...deals.flatMap((d, i) => [i ? el("br") : null, el("a", { href: d.url, target: "_blank", rel: "noopener", textContent: d.store ? d.value + " · " + d.store : d.value, title: d.name })]).filter(Boolean));
     });
-    const star = s.deals.length > 1 ? "★ " : "";
-    return el("tr", {}, el("td", { textContent: `${star}${title(s.item)}` }), ...cells, el("td", { className: "num", textContent: `$${s.total.toFixed(2)}` }));
+    // Also handle older cached tables, which used to add incompatible offers.
+    const best = Math.max(0, ...s.deals.map(d => Number(d.amount) || 0));
+    return el("tr", {}, el("td", { textContent: title(s.item) }), ...cells,
+      el("td", { className: "num", textContent: best ? "$" + best.toFixed(2) : "—" }));
   }));
 }
+
+// Read the larger receipt data once per sync, never per clipping update.
+let prices = [];
+function renderPrices() {
+  const q = $("price-search").value.trim().toLowerCase();
+  const matches = prices.filter(p => p.name.toLowerCase().includes(q));
+  $("price-rows").replaceChildren(...matches.map(({ name, latest, low, count }) =>
+    el("tr", {}, ...[title(name), count, money(latest.unit), money(low.unit),
+      [low.store, day(low.at)].filter(Boolean).join(" · ")].map(textContent => el("td", { textContent })))));
+  if (!matches.length) $("price-rows").append(el("tr", {}, el("td", { colSpan: 5, textContent: "No products match." })));
+}
+$("price-search").addEventListener("input", renderPrices);
+watchStorage(["purchases"], ({ purchases }) => {
+  const receipts = Object.values(purchases?.receipts || {});
+  receiptItems = usualItems(receipts);
+  renderStacks();
+  const { centsOff, covered, rows } = receiptInsights(receipts);
+  prices = rows;
+  $("price-book").hidden = !covered && !rows.length;
+  $("markdowns").hidden = !covered;
+  $("markdowns").textContent = money(centsOff / 100) + " below regular prices on " +
+    plural(covered, "receipt") + " with comparable prices this month. Includes sales and other discounts.";
+  $("price-detail").hidden = !rows.length;
+  $("price-summary").textContent = "Compare prices for " + plural(rows.length, "repeat purchase");
+  renderPrices();
+});
 
 // ── Maybe ────────────────────────────────────────────────────────────────
 function renderMaybe() {
@@ -212,7 +264,7 @@ function renderRunBox(now) {
     if (stacks.length) {
       detail.push(el("ul", { className: "run-matches" }, ...stacks.map((s) => el("li", {},
         `${title(s.item)}: `,
-        ...s.deals.flatMap((d, i) => [i ? " + " : null, el("a", { href: d.url, target: "_blank", rel: "noopener", textContent: `${d.value} (${d.source})` })]).filter(Boolean)))));
+        ...s.deals.flatMap((d, i) => [i ? " · " : null, el("a", { href: d.url, target: "_blank", rel: "noopener", textContent: `${d.value} (${d.source})` })]).filter(Boolean)))));
     }
     const open = buildTodos(state.rebates, state.rebateDone).filter((t) => !t.done).length;
     detail.push(el("span", { className: "todo-hint", textContent: open ? `You have ${plural(open, "thing")} to do, listed under To do.` : "Nothing for you to do right now." }));

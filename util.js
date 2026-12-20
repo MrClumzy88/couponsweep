@@ -6,6 +6,16 @@ export const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // "$12", "$1.50".
 export const money = (n) => `$${n.toFixed(2).replace(/\.00$/, "")}`;
 
+// Based on the store's last scan. Local calendar days avoid DST rounding.
+export function expiryMessage(name, offer, now = Date.now()) {
+  if (!offer || !Number.isFinite(offer.amount) || !Number.isFinite(offer.end) || offer.end < now) return "";
+  const midnight = t => new Date(t).setHours(0, 0, 0, 0);
+  const days = Math.round((midnight(offer.end) - midnight(now)) / DAY);
+  if (days > 3) return "";
+  const when = days === 0 ? "today" : days === 1 ? "tomorrow" : "in " + days + " days";
+  return name + " · " + money(offer.amount) + (offer.reward ? " ExtraBucks expire " : " coupon expires ") + when + " if unused.";
+}
+
 // "1 coupon", "3 coupons".
 export const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 

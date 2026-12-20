@@ -1,6 +1,6 @@
 import { STORES, storeById, sortStores } from "./stores.js";
 import { summary, day } from "./rebate-todos.js";
-import { ago, money, plural, liveMap, saveSettings, watchStorage } from "./util.js";
+import { ago, expiryMessage, money, plural, liveMap, saveSettings, watchStorage } from "./util.js";
 
 const mine = document.getElementById("stores");
 const more = document.getElementById("more-stores");
@@ -13,7 +13,7 @@ const stopBtn = document.getElementById("stop");
 const retry = document.getElementById("retry");
 const storeFilter = document.getElementById("store-filter");
 // Checked stores whose last run stopped on something the user can fix.
-const NEEDS_USER = new Set(["login", "blocked", "error"]);
+const NEEDS_USER = new Set(["login", "blocked", "error", "partial"]);
 let retryIds = [];
 const daily = document.getElementById("daily");
 const dailyHour = document.getElementById("daily-hour");
@@ -21,6 +21,10 @@ for (let h = 0; h < 24; h++) {
   // Labels in the user's own clock format ("6 AM" or "06:00").
   const label = new Date(2000, 0, 1, h).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   dailyHour.append(new Option(label, String(h)));
+}
+const priorities = ["basket", "fuel", "usual"].map(id => document.getElementById(id));
+for (const box of priorities) {
+  box.addEventListener("change", () => save({ priorities: { ...settings.priorities, [box.id]: box.checked } }));
 }
 const notify = document.getElementById("notify");
 const month = document.getElementById("month");
@@ -36,7 +40,6 @@ const save = (patch) => { settings = saveSettings(settings, patch); };
 
 const isMine = (s) => !s.comingSoon && (settings.enabled?.[s.id] || settings.pinned?.[s.id]);
 
-// "This month: 312 coupons clipped, at least $187 off."
 function renderMonth(history = []) {
   const start = new Date();
   start.setDate(1);
@@ -46,8 +49,8 @@ function renderMonth(history = []) {
   const savings = runs.reduce((n, h) => n + (h.savings || 0), 0);
   month.hidden = !clipped;
   month.textContent = `This month: ${plural(clipped, "coupon")} clipped` +
-    (savings >= 1 ? `, at least ${money(savings)} off.` : ".");
-  month.title = "Coupons CouponSweep clipped this month. The dollar amount only counts coupons that show a plain \"$ off\" value, so the real figure is higher.";
+    (savings >= 1 ? `, ${money(savings)} face value.` : ".");
+  month.title = "Estimated value of clipped offers with a known amount. Actual savings depend on redemption.";
 }
 
 function render({ results = {}, live: running, history, rebates, rebateDone }) {
@@ -80,6 +83,7 @@ function render({ results = {}, live: running, history, rebates, rebateDone }) {
   }
   empty.hidden = count > 0;
   if (!count) moreBox.open = true;
+  for (const box of priorities) box.checked = !!settings.priorities?.[box.id];
   daily.checked = settings.daily ?? false;
   daily.disabled = !settings.acknowledged;
   notify.checked = settings.notify ?? true;
@@ -101,6 +105,14 @@ function render({ results = {}, live: running, history, rebates, rebateDone }) {
   if (busy) live.textContent = `Working on ${names.join(", ")}…`;
   applyStoreFilter();
   renderMonth(history);
+  const reminders = ordered.filter(isMine).map(s => {
+    const message = expiryMessage(s.name, results[s.id]?.expiring);
+    if (!message) return null;
+    const link = document.createElement("a");
+    Object.assign(link, { href: s.url, target: "_blank", rel: "noopener", textContent: message });
+    return link;
+  }).filter(Boolean);
+  document.getElementById("expiring").replaceChildren(...reminders);
   renderRebatesCard(rebates, rebateDone, now.ibotta);
 }
 
@@ -120,9 +132,18 @@ document.getElementById("open-rebates").addEventListener("click", () => {
 });
 function renderRebatesCard(rebates, rebateDone, running) {
   const s = summary(rebates, rebateDone);
+  const line = document.getElementById("receipt-savings");
+  const now = new Date();
+  const start = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+  const data = rebates?.markdowns;
+  line.hidden = !data?.covered || rebates.at < start;
+  if (!line.hidden) {
+    line.textContent = money(data.centsOff / 100) + " below regular prices on " + plural(data.covered, "receipt") + " this month";
+    line.title = "Includes sales and other discounts from synced receipts.";
+  }
   document.getElementById("rebates-summary").textContent = running ? running
     : !s ? "Find cash back on what you buy"
-    : `${s.open ? `${s.open} to do` : "Nothing to do"}${s.deals ? ` · ${plural(s.deals, "deal")} on your usual items` : ""}${s.stacks ? ` (${plural(s.stacks, "stack")})` : ""}`;
+    : `${s.open ? `${s.open} to do` : "Nothing to do"}${s.deals ? ` · ${plural(s.deals, "deal")} on your usual items` : ""}${s.stacks ? ` · ${s.stacks} with alternatives` : ""}`;
 }
 
 // "This receipt": on an Albertsons-family receipt-details page (the click on

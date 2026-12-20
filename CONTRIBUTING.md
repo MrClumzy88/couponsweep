@@ -31,6 +31,11 @@ Run `node scripts/check.mjs` (Node 18 or newer). GitHub runs the same checks
 on every pull request: every script parses, the manifest only names files that
 exist, store ids are unique, and nothing looks like personal data.
 
+Run `node --test scripts/behavior.mjs` with Node 22 for offline behavior tests.
+For an additional browser check, install Python Playwright and its Chromium,
+then run `python scripts/smoke.py`. It loads the unpacked extension in a
+temporary profile and routes requests to fake stores with DNS disabled.
+
 ## Releasing (maintainers)
 
 Bump `version` in manifest.json, merge to `main`, then push a matching tag

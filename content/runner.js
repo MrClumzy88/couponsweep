@@ -16,10 +16,11 @@
   // The dollar amount an offer takes off, from its text ("$1.50 off",
   // "Save $2", "$5 ExtraBucks", "Get $3 Walmart Cash"), or 0 when there isn't
   // a clear one: percent offers, prices on their own and anything odd count
-  // for nothing, so the total is a floor. Takes strings or offer objects (reads their top-level
-  // string fields).
+  // for nothing. This estimates face value only. Reads top-level
+  // string fields.
   const OFF = [
     /\$\s?(\d{1,3}(?:\.\d{1,2})?)\s*(?:off|extrabucks|(?:in\s+)?walmart cash)\b/i,
+    /\b(?:get|earn)\s+\$\s?(\d{1,3}(?:\.\d{1,2})?)\s+(?:back|(?:in\s+)?walgreens cash)\b/i,
     /\bsave\s+\$\s?(\d{1,3}(?:\.\d{1,2})?)/i,
   ];
   function dollarsOff(...sources) {
@@ -30,6 +31,10 @@
         const v = Number(t.match(re)?.[1]);
         if (v > 0 && v < 100) return v;
       }
+    }
+    for (const text of texts) {
+      const cents = text.match(/\b(?:save\s+(\d{1,2})\s*¢|(\d{1,2})\s*¢\s*off\b)/i);
+      if (cents) return Number(cents[1] || cents[2]) / 100;
     }
     return 0;
   }
@@ -164,6 +169,9 @@
   async function run({ auto, opts = {} }) {
     if (running || !adapter) return;
     running = true;
+    // A previous run can still have a fade timer or a Close button.
+    panel?.remove();
+    panel = null;
     stopRequested = false;
     document.getElementById("gbc-fab")?.remove();
 
@@ -175,8 +183,38 @@
       emit("gbc:progress", { ...result, text });
     };
 
+    const digital = [];
     const ctx = {
       opts, // Per-run settings from the background (Ibotta's mode and offer ids).
+      // Only confirmed offers and explicit product barcodes. No account
+      // fields, IDs, raw offer objects or receipt information cross here.
+      savedOffer(o, amount = dollarsOff(o)) {
+        if (!opts.compare || !(amount > 0 && amount < 100) || digital.length >= 500) return;
+        const codes = o.upcs ?? o.upcList ?? o.productUpcs ?? o.upc;
+        if (!codes) return;
+        const upcs = (Array.isArray(codes) ? codes : [codes]).slice(0, 200)
+          .map(v => String(v?.upc ?? v)).filter(v => /^\d{6,14}$/.test(v));
+        if (!upcs.length) return;
+        const expiration = o.expirationDate ?? o.expiration ?? o.endDate;
+        if (expiration && !(Date.parse(expiration) > Date.now())) return;
+        digital.push({ amount, upcs, until: expiration ? Date.parse(expiration) : null });
+      },
+      // Only confirmed on-card offers with explicit dates. Keep the nearest
+      // date and largest amount on that date, never the card or product text.
+      rememberExpiry(text, amount, reward = false) {
+        if (!(amount > 0) || (!reward && amount < 5)) return;
+        const match = String(text).match(/\bexp(?:ires?|iration(?: date)?)?\.?\s*:?\s*(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})\b/i);
+        if (!match) return;
+        const [, m, d, y] = match;
+        const year = y.length === 2 ? 2000 + Number(y) : Number(y);
+        const end = new Date(year, Number(m) - 1, Number(d), 23, 59, 59, 999);
+        if (end.getMonth() !== Number(m) - 1 || end.getDate() !== Number(d) ||
+            end < Date.now() || end - Date.now() > 95 * 864e5) return;
+        const old = result.expiring;
+        if (!old || end.getTime() < old.end || (end.getTime() === old.end && amount > old.amount)) {
+          result.expiring = { amount, end: end.getTime(), reward };
+        }
+      },
       summary: null, // An adapter can set its own closing message.
       emit,
       sleep,
@@ -195,6 +233,7 @@
       async clip(fn, gap = [400, 900], value = 0) {
         if (stopRequested) throw new StopRun("stopped", "Stopped.");
         await sleep(between(gap[0], gap[1]));
+        ctx.checkStop();
         let ok = false;
         try { ok = await fn(); } catch (e) { if (e instanceof StopRun) throw e; console.log("[CouponSweep] clip error", e); }
         if (ok) {
@@ -223,6 +262,34 @@
         return [...list].sort((a, b) => v.get(b) - v.get(a));
       },
 
+      async prioritize(list, value, describe = x => x) {
+        const sorted = ctx.biggestFirst(list, value);
+        if (!opts.smart || sorted.length < 2) return sorted;
+        // Optional ranking must never drop, duplicate or stall clips.
+        let receive;
+        try {
+          const labels = sorted.map(x => {
+            const o = describe(x);
+            if (typeof o === "string") return o.slice(0, 400);
+            return Object.entries(o).filter(([key, v]) => typeof v === "string" &&
+              /title|summary|description|headline|productname|brand|^name$|^details$|^offerText$/i.test(key))
+              .map(([, v]) => v).join(" ").trim().slice(0, 400);
+          });
+          const reply = new Promise(resolve => {
+            receive = e => {
+              try { resolve(JSON.parse(e.detail)); } catch { resolve(null); }
+            };
+            window.addEventListener("gbc:order", receive);
+          });
+          emit("gbc:rank", labels);
+          const order = await Promise.race([reply, sleep(1500)]);
+          if (Array.isArray(order) && order.length === sorted.length && new Set(order).size === sorted.length &&
+            order.every(i => Number.isInteger(i) && i >= 0 && i < sorted.length)) return order.map(i => sorted[i]);
+        } catch { /* keep discount order */ }
+        finally { if (receive) window.removeEventListener("gbc:order", receive); }
+        return sorted;
+      },
+
       // ── For adapters that drive the page ──
       // Pages that load more coupons as you scroll: scrolls to the bottom
       // until three rounds in a row bring in nothing new, then back to the
@@ -248,13 +315,12 @@
         }
         return "";
       },
-      // The biggest "$X" in some text, or 0; for sorting coupons by value.
-      maxDollars: (text) => Math.max(0, ...[...text.matchAll(/\$(\d+(?:\.\d\d)?)/g)].map((m) => Number(m[1]))),
     };
 
     try {
       report("Looking up offers…");
       await adapter.run(ctx);
+      if (result.failed) result.status = "partial";
       const left = result.total - result.already;
       result.message = ctx.summary || (left === 0
         ? `All ${result.total} offers were already clipped.`
@@ -262,6 +328,10 @@
     } catch (e) {
       if (e instanceof StopRun) {
         result.status = e.status;
+        if (e.status === "full") {
+          result.remaining = Math.max(0, result.total - result.already - result.clipped);
+          e.message += " " + result.remaining + " still unclipped.";
+        }
         result.message = result.clipped ? `Clipped ${result.clipped}. ${e.message}` : e.message;
       } else {
         result.status = "error";
@@ -275,6 +345,7 @@
     const btn = panel.querySelector('[data-role="btn"]');
     btn.textContent = "Close";
     if (result.status === "ok") autoDismiss();
+    if (digital.length) result.digital = digital;
     emit("gbc:done", result);
   }
 

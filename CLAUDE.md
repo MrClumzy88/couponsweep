@@ -36,6 +36,17 @@ page at run time.
   background and the pages are in `util.js` (new root files must also go on
   the `cp` line in release.yml). Page-driving adapters use
   `ctx.scrollToLoad`, `ctx.cardText` and `ctx.biggestFirst` from runner.js.
+- Run `node --test scripts/behavior.mjs` on Node 22 alongside the static checks.
+  Use `python scripts/smoke.py` with Playwright Chromium for a fresh offline
+  profile covering the popup, Kroger, Walgreens, CVS, Dollar General and rebates.
+  The runner reports `partial` for failed clips and Kroger and Walgreens report `full`
+  with the remaining count. The next run always checks the live list again.
+- Smart clipping (2026-12-20) uses `ctx.prioritize` to sort the entire
+  eligible list. The worker returns one validated permutation per requested
+  run. Never send saved receipts to the store page. `ctx.savedOffer` collects
+  explicit barcodes on confirmed digital offers only for opt-in comparisons.
+  Results store matches only. `receiptInsights` compares item prices and
+  sales, without attributing the difference to the extension.
 - Testing without real accounts (2026-12-06): Playwright (Python) can load the
   unpacked extension in headless Chromium (`launch_persistent_context` with
   `--load-extension`) and fake each site with `context.route`. Add
@@ -46,6 +57,13 @@ page at run time.
 
 ## Store notes (as of 2026-10-31)
 
+- **Dollar General (development only, 2026-12-20)**: public /deals/coupons
+  clientlib-base (CouponTileV1/V2) uses data-offer-id and the same "Clip this
+  deal" aria-label across deal types. Only touch tiles labeled Digital Coupon.
+  Test with `python scripts/smoke.py` (Playwright with Chromium, offline).
+  Excluded from manifest until verified on a signed-in page. Check signed-in
+  navigation text, clipping confirmation and any load-more controls. Then add
+  manifest entries, update stores.js, README and rebuild help.
 - **H-E-B**: list = `/_next/data/<buildId>/en/digital-coupon/coupon-selection/all-coupons.json`
   (cursor pages; `clippedStatus` only when signed in). Clip = plain GraphQL
   `mutation CouponClip { clip(id) }` / `clipGroup(id)` on `/graphql`.
@@ -67,7 +85,7 @@ page at run time.
   (`x-laf-object`, `x-modality`, `X-Facility-Id`…) the site keeps in memory;
   `content/kroger-context.js` (document_start) records them from the site's own
   /atlas/ requests. Never copy `x-kroger-channel` (the site sets it several
-  times; merged values are rejected). Cards hold about 250 coupons (422
+  times; merged values are rejected). Capacity varies (422
   `TooManyCouponsOnCard`), so the adapter clips highest `savings` first.
 - **CVS ExtraCare** (`content/cvs.js`): the send-to-card POST carries an
   encrypted account key (`ecKey`), hashed card number, device token and GRID
@@ -82,7 +100,7 @@ page at run time.
   `button[id^="clip"]` with aria-label "Clip coupon"/"Clip rebate"; success =
   the button disappears. Accounts hold 200 clipped coupons
   (`/offers/v1/svc/coupons/clipped` → `summary.maxClippingLimit`), so the
-  adapter clips the largest "$" amount in the card text first.
+  adapter clips the largest recognized discount in the card text first.
 - **BJ's** (`content/bjs.js`): list = `api.bjs.com/digital/live/api/v1.0/member/available/offers`;
   clip = GET `…/v1.0/store/<club>/coupons/activate?offerId=…` with the site's
   auth, so the adapter drives the page: `/myCoupons` loads 60 more per scroll;

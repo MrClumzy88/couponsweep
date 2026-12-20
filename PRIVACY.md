@@ -1,6 +1,6 @@
 # Privacy policy
 
-*Last updated: November 15, 2026*
+*Last updated: December 20, 2026*
 
 CouponSweep is a browser extension that clips digital coupons on store
 websites you're already signed in to. It has no servers, no accounts, no
@@ -38,7 +38,14 @@ Everything is kept in the extension's local storage (`chrome.storage.local`) on
 your computer, and nowhere else:
 
 - which stores you checked, pinned and the order you put them in;
-- whether the daily run is turned on;
+- whether the daily run is turned on and your optional clipping priorities.
+  If you enable repeat purchases, CouponSweep compares coupon text with
+  saved receipt items locally. Only the order goes back to the store page.
+  A store could infer preferences from that order. This never starts a receipt sync;
+- if you turn on digital coupon comparisons, matching product barcodes,
+  discount amounts and cutoff dates in each store's latest result. Comparisons
+  disappear after at most 24 hours. Turning the option off clears these matches;
+- for expiration reminders, the next detected expiration date, reward type and amount;
 - each store's last result, for example "Clipped 145 of 145 new offers" and when it ran;
 - for each run that clipped something: the store, when, how many coupons and
   their dollar value where the store shows one (for the popup's monthly
@@ -47,7 +54,7 @@ your computer, and nowhere else:
 - the latest release version seen on GitHub;
 - only if you use **Find my rebates** (Ibotta): your in-store receipts from
   Albertsons-family sites for the last 120 days or so (date, store, items and
-  prices; no card numbers), the Ibotta offers for your stores, and which of
+  regular and reduced prices where available; no card numbers), the Ibotta offers for your stores, and which of
   them match. CouponSweep reads your receipts from the store's own purchases
   page, using the sign-in that page already has, and keeps that sign-in only
   in the page's memory. Receipts are never sent to Ibotta, Checkout 51 or

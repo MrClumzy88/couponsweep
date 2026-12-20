@@ -24,7 +24,7 @@
 
       await ctx.scrollToLoad(() => clipButtons().length, { label: "to clip so far" });
 
-      const todo = ctx.biggestFirst(clipButtons(), (b) => ctx.maxDollars(ctx.cardText(b)));
+      const todo = await ctx.prioritize(clipButtons(), (b) => ctx.dollarsOff(ctx.cardText(b)), ctx.cardText);
       const totalBtns = document.querySelectorAll('button[data-testid="coupon-btn"]').length;
       const already = Math.max(0, totalBtns - todo.length);
       ctx.found(Math.max(totalBtns, todo.length), already);
@@ -32,13 +32,15 @@
 
       let failStreak = 0;
       for (const b of todo) {
-        const value = ctx.dollarsOff(ctx.cardText(b)); // Read before the button changes.
+        const text = ctx.cardText(b);
+        const value = ctx.dollarsOff(text); // Read before the button changes.
         const ok = await ctx.clip(async () => {
           if (!b.isConnected) return false;
           b.scrollIntoView({ block: "center" });
           b.click();
           return ctx.waitFor(() => clipped(b), 6000);
         }, [450, 900], value);
+        if (ok) ctx.rememberExpiry(text, value);
         failStreak = ok ? 0 : failStreak + 1;
         if (failStreak >= 5) {
           if (/please refresh the page/i.test(document.body.innerText)) {

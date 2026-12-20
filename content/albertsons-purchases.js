@@ -53,7 +53,7 @@
       body: JSON.stringify(body),
       credentials: "include",
     });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    if (!r.ok) throw Object.assign(new Error("HTTP " + r.status), { status: r.status });
     return r.json();
   }
 
@@ -68,38 +68,56 @@
     total: Number(list.finalTotal) || 0,
     items: (detail?.items || [])
       .filter((i) => i.lineItemType === "Sale" && Number(i.regularPriceTotal) > 0.01 && !/^cpn /i.test(i.name || ""))
-      .map((i) => ({ name: (i.name || "").replace(/\s+/g, " ").trim(), upc: i.id, qty: i.quantity, price: Number(i.reducedPriceTotal) || 0, dept: i.department })),
+      .map((i) => ({
+        name: (i.name || "").replace(/\s+/g, " ").trim(),
+        upc: i.id, qty: i.quantity, dept: i.department,
+        price: String(i.reducedPriceTotal ?? "").trim() ? Number(i.reducedPriceTotal) : null,
+        regular: Number(i.regularPriceTotal),
+      })),
   });
 
+  let generation = 0;
+  window.addEventListener("gbc:stop", () => { generation++; });
   window.addEventListener("gbc:sync-purchases", async (e) => {
+    const current = ++generation;
+    const stopped = () => current !== generation;
     let req = {};
     try { req = JSON.parse(e.detail); } catch {}
     const known = new Set(req.known || []);
     const days = req.days || 120;
     try {
       for (let t = 0; !template && t < 40; t++) {
+        if (stopped()) return;
         if (/sign-in/.test(location.pathname)) break;
         await pause(500, 500);
       }
+      if (stopped()) return;
       if (!template) return emit("gbc:purchases", { error: "login", message: "Sign in to see your purchases, then try again." });
 
       const list = (await call({})).receipts || [];
+      if (stopped()) return;
       const cutoff = Date.now() - days * 864e5;
       const wanted = list.filter((r) => r.source === "INSTORE" && Date.parse(r.posDateTime) >= cutoff && !known.has(r._id));
       const receipts = [];
       for (const r of wanted) {
+        if (stopped()) return;
         await pause(600, 1200);
+        if (stopped()) return;
         try {
           const detail = (await call({ id: r._id })).receipts?.[0];
-          receipts.push(compact(r, detail));
+          if (detail?.items?.length) receipts.push(compact(r, detail));
         } catch (err) {
-          console.log("[CouponSweep] receipt", r._id, err);
+          if ([401, 403, 429].includes(err.status) || err instanceof SyntaxError) throw err;
+          console.log("[CouponSweep] receipt unavailable", err.message);
         }
+        if (stopped()) return;
         emit("gbc:purchases-progress", { done: receipts.length, of: wanted.length });
       }
       emit("gbc:purchases", { receipts, listed: list.length });
     } catch (err) {
-      emit("gbc:purchases", { error: "error", message: `Couldn't read purchases: ${err?.message || err}` });
+      if (stopped()) return;
+      const error = err.status === 401 ? "login" : [403, 429].includes(err.status) ? "blocked" : "error";
+      emit("gbc:purchases", { error, message: "Couldn't read purchases. Check your sign-in or try later." });
     }
   });
 })();

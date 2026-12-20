@@ -23,11 +23,19 @@ and sends nothing anywhere except to the store itself.
 
 - **Clip all coupons at once.** One run clips every available coupon, often hundreds per store, while you do something else.
 - **One button for every store.** Check the stores you shop at and click *Clip all checked stores*, or let it run once a day. Different stores run side by side, so *Clip all* finishes sooner.
-- **See what you saved.** The popup keeps a running total for the month ("This month: 312 coupons clipped, at least $187 off"), and the daily run sends a short summary, including any store that needs you to sign in again.
-- **Smart about limits.** Where a store caps how many coupons a card can hold (Kroger, Walgreens), the biggest savings get clipped first.
+- **Track clipped offers.** The popup shows how many coupons you clipped this month and their estimated face value. Actual savings depend on what you redeem. Daily summaries flag failed clips and full cards.
+- **Smart about limits.** Discount value comes first by default. In the popup, expand *Smart clipping* to prioritize whole-trip discounts and free items, Kroger fuel multipliers, or products from repeat purchases. These options change the order only. They apply to toolbar and daily runs at Kroger and Albertsons banners, H-E-B, Target, Walgreens and BJ's. Product matching uses names from at least two trips in the past 120 days saved by *Find my rebates*. It's approximate and doesn't establish eligibility. The on-page button keeps its regular order.
 - **Never sees your password, and you can check.** It works in the session you're already signed in with. No account, no servers, no tracking, and the code is all here. See the [privacy policy](PRIVACY.md).
 - **Gentle on your account.** One coupon at a time with pauses, and it stops the moment a store pushes back.
 - **Works in Chrome, Edge and Brave.**
+
+**Expiration reminders.** The popup and daily summary flag the nearest recognized expiration within three days for each supported store. CVS checks on-card ExtraBucks and $5+ coupons. Walgreens and BJ's track newly clipped $5+ offers. This needs a visible numeric expiration date including the year. Check whether you already used the offer.
+
+**Compare digital coupons.** On the rebates page, select *Include digital coupons* after syncing receipts. Future toolbar and daily runs can show checked stores' confirmed coupons alongside rebates when the store supplies a covered barcode and a dollar value. Coverage varies. The table shows the highest matching store discount seen in the past day, subject to redemption rules and availability.
+
+**Receipt prices.** On the rebates page, *Your receipt prices* compares repeat purchases by barcode over 120 days. New Albertsons-family receipts include regular prices when available. The monthly difference includes store sales and other markdowns, so it cannot identify savings attributable to CouponSweep. The comparison table lists the best single offer per product because redemption terms may conflict.
+
+**In development.** Dollar General has an offline-tested digital coupon adapter. It stays disabled pending signed-in verification and requests no site permissions.
 
 ## Supported stores
 

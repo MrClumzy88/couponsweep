@@ -254,6 +254,41 @@ export function usualItems(receipts, { since = 120, minTimes = 2, recentDays = 1
 
 const live = (o, at = Date.now()) => !o.expiration || Date.parse(o.expiration) > at;
 
+// Rank only. A text overlap may move a coupon up, never prove eligibility.
+// Use distinct trips, not two identical receipt lines from a single trip.
+export function priorityOrder(labels, prefs, receipts, kroger, now = Date.now()) {
+  const seen = new Map();
+  const repeat = new Map();
+  if (prefs.usual) for (const receipt of receipts) {
+    const age = now - Date.parse(receipt.at);
+    if (!(age >= 0 && age <= 120 * 864e5)) continue;
+    for (const item of receipt.items || []) {
+      const tokens = [...new Set(words(item.name).filter(w => w.length >= 3))].slice(0, 6);
+      if (tokens.length < 2 || /item name not found/i.test(item.name)) continue;
+      const key = item.upc || tokens.join(" ");
+      if (seen.has(key) && seen.get(key) !== receipt.id) repeat.set(key, tokens);
+      seen.set(key, receipt.id);
+    }
+  }
+  const products = [...repeat.values()];
+  const tier = text => {
+    if (prefs.fuel && kroger && /\b(?:[2-9]\s*[x×]|double|triple|quadruple)\s+(?:the\s+)?fuel\s+points?\b/i.test(text)) return 2;
+    if (prefs.basket && (/\b(?:entire|total|whole|your next|your grocery|your|grocery)\s+(?:basket|purchase|order|trip|shopping trip|grocery purchase)\b/i.test(text)
+      || /^\s*(?:save\s+)?\$\d+(?:\.\d{1,2})?\s+off\s+(?:a\s+|your\s+)?\$\d+(?:\.\d{1,2})?\+?\s*(?:purchase|order|trip|basket|$)/i.test(text)
+      || /^(?:save\s+\$\d+(?:\.\d+)?\s+when\s+you\s+spend\s+\$\d+(?:\.\d+)?|spend\s+\$\d+(?:\.\d+)?\+?[\s,]+(?:get|save|earn)\s+\$\d+(?:\.\d+)?(?:\s+(?:back|off))?)[.!]?\s*$/i.test(text)
+      || /\b(?:get|receive)\s+(?:a|one|1)\s+free\b/i.test(text) && !/\bbuy\b/i.test(text)
+      || /^free\s+(?!shipping|delivery|when|with)/i.test(text))) return 2;
+    if (products.length) {
+      const terms = new Set(words(text));
+      if (products.some(p => terms.has(p[0]) && p.slice(1).some(t => terms.has(t)))) return 1;
+    }
+    return 0;
+  };
+  // Input already sorted by face value. Stable sort breaks ties in that order.
+  return labels.map((label, i) => ({ i, tier: tier(label) }))
+    .sort((a, b) => b.tier - a.tier).map(x => x.i);
+}
+
 // Offers worth adding before you shop, for the things you usually buy.
 export function matchUsual(items, offers) {
   const out = [];
@@ -322,32 +357,62 @@ export function matchC51(receipts, offers, { items = usualItems(receipts), week,
 }
 
 // ── coupons.com printables ────────────────────────────────────────────────
-// Barcodes: receipts and coupons.com both drop the check digit, but leading
-// zeros vary (a 10-digit code on the receipt, 11 on the coupon), so compare
-// without them, and also without a trailing check digit in case one side has it.
-const upcKeys = (u) => {
-  const s = String(u || "").replace(/\D/g, "").replace(/^0+/, "");
-  return s.length > 1 ? [s, s.slice(0, -1)] : s ? [s] : [];
-};
+// Normalize padding. Only drop a trailing digit when the longer code has
+// a valid GTIN check digit. Two different same-length UPCs cannot match
+// just because all but their last digit agree.
+function barcode(value) {
+  const s = String(value ?? "").trim();
+  return /^\d{6,14}$/.test(s) ? s.replace(/^0+/, "") : "";
+}
+function barcodeIndex(values) {
+  const exact = new Set(values.map(barcode).filter(Boolean));
+  const body = s => {
+    if (s.length < 7) return "";
+    const sum = [...s].reverse().reduce((n, d, i) => n + Number(d) * (i % 2 ? 3 : 1), 0);
+    return sum % 10 === 0 ? s.slice(0, -1) : "";
+  };
+  const withoutCheck = new Set([...exact].map(body).filter(Boolean));
+  return value => {
+    const s = barcode(value);
+    return !!s && (exact.has(s) || withoutCheck.has(s) || exact.has(body(s)));
+  };
+}
 
 // Printable coupons for things you usually buy, matched by barcode only: a
 // coupon's own product list is the final word.
 export function matchCouponsCom(offers, items) {
-  const itemKeys = items.map((it) => ({ it, keys: upcKeys(it.upc) })).filter((x) => x.keys.length);
   const out = [];
   for (const o of offers.filter((o) => !o.expiration || Date.parse(o.expiration) > Date.now())) {
-    const keys = new Set((o.upcs || []).flatMap(upcKeys));
-    const hit = itemKeys.filter((x) => x.keys.some((k) => keys.has(k))).map((x) => x.it);
+    const matches = barcodeIndex(o.upcs || []);
+    const hit = items.filter(it => matches(it.upc));
     if (hit.length) {
       out.push({
         level: "exact",
         why: `Barcode on the coupon's product list${o.required > 1 ? `; buy ${o.required}` : ""}`,
-        items: hit.map((it) => it.name),
+        items: hit.map((it) => it.name), upcs: hit.map(it => it.upc),
         offer: { id: o.id, name: o.name, value: `$${(o.cents / 100).toFixed(2)} off (print)`, amount: o.cents / 100, url: "https://www.coupons.com/printable" },
       });
     }
   }
   return out.sort((a, b) => b.offer.amount - a.offer.amount);
+}
+
+// Reduce a clipping run to matching receipt barcodes and known discounts.
+// A snapshot is informational and only relevant until the next day.
+export function digitalMatches(offers, items, now = Date.now()) {
+  const best = new Map();
+  for (const o of offers) {
+    if (!Number.isFinite(o?.amount) || o.amount <= 0 || o.amount >= 100 || !Array.isArray(o.upcs)) continue;
+    const until = Math.min(now + 864e5, o.until ?? Infinity);
+    if (!(until > now)) continue;
+    const matches = barcodeIndex(o.upcs.slice(0, 200));
+    for (const item of items) {
+      if (matches(item.upc) && (best.get(item.upc)?.amount || 0) < o.amount) {
+        best.set(item.upc, { upc: item.upc, amount: o.amount, until });
+      }
+    }
+  }
+  return [...best.values()];
 }
 
 // ── Stacks ────────────────────────────────────────────────────────────────
@@ -363,15 +428,57 @@ export function buildStacks(items, sources) {
       // (Albertsons, Tom Thumb…), and an app pays once per item anyway.
       let best = null;
       for (const m of list || []) {
-        if (m.level === "exact" && m.items?.includes(it.name) && (!best || (m.offer.amount || 0) > best.amount)) {
-          best = { source, name: m.offer.name, value: m.offer.value, amount: m.offer.amount || 0, url: m.offer.url };
+        if (m.level === "exact" && (m.upcs ? m.upcs.includes(it.upc) : m.items?.includes(it.name)) && (!best || (m.offer.amount || 0) > best.amount)) {
+          best = { source, store: m.store, name: m.offer.name, value: m.offer.value, amount: m.offer.amount || 0, url: m.offer.url };
         }
       }
       if (best) deals.push(best);
     }
-    if (deals.length) stacks.push({ item: it.name, deals, total: Math.round(deals.reduce((n, d) => n + d.amount, 0) * 100) / 100 });
+    if (deals.length) stacks.push({ item: it.name, deals, best: Math.max(...deals.map(d => d.amount)) });
   }
-  return stacks.sort((a, b) => b.deals.length - a.deals.length || b.total - a.total);
+  return stacks.sort((a, b) => b.deals.length - a.deals.length || b.best - a.best);
+}
+
+// Receipt prices include store sales. They can't tell us which extension
+// action, if any, produced a discount. Skip missing prices and legacy zeros.
+export function receiptInsights(receipts, now = Date.now()) {
+  const month = new Date(now);
+  month.setDate(1);
+  month.setHours(0, 0, 0, 0);
+  const products = new Map();
+  let centsOff = 0, covered = 0;
+  for (const receipt of receipts) {
+    const at = Date.parse(receipt.at);
+    if (!(at <= now && now - at <= 120 * 864e5)) continue;
+    let comparable = false;
+    for (const item of receipt.items || []) {
+      if (!Number.isFinite(item.price) || item.price < 0 || !(Number(item.qty) > 0)) continue;
+      const cents = Math.round(item.price * 100);
+      if (at >= month && Number.isFinite(item.regular) && item.regular > 0) {
+        centsOff += Math.max(0, Math.round(item.regular * 100) - cents);
+        comparable = true;
+      }
+      if (!item.name || !barcode(item.upc) || (!cents && !item.regular)) continue;
+      const key = barcode(item.upc);
+      if (!products.has(key)) products.set(key, new Map());
+      const trips = products.get(key);
+      const trip = trips.get(receipt.id) || { name: item.name, qty: 0, cents: 0, at, store: receipt.store };
+      trip.qty += Number(item.qty);
+      trip.cents += cents;
+      trips.set(receipt.id, trip);
+    }
+    if (comparable) covered++;
+  }
+  const rows = [];
+  for (const trips of products.values()) {
+    if (trips.size < 2) continue;
+    const prices = [...trips.values()].sort((a, b) => b.at - a.at)
+      .map(t => ({ ...t, unit: Math.round(t.cents / t.qty) / 100 }));
+    const latest = prices[0];
+    const low = prices.reduce((a, b) => a.unit <= b.unit ? a : b);
+    rows.push({ name: latest.name, latest, low, count: prices.length });
+  }
+  return { centsOff, covered, rows: rows.sort((a, b) => b.latest.at - a.latest.at || a.name.localeCompare(b.name)) };
 }
 
 // ── Fetch ─────────────────────────────────────────────────────────────────

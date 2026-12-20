@@ -83,11 +83,12 @@
       // rewards come from a different feed, so nothing here spends points.
       const all = (Array.isArray(raw) ? raw : Object.values(raw || {})).filter((o) => o?.offerId && !o.deleted);
 
-      const todo = ctx.biggestFirst(all.filter((o) => o.status !== "C"), ctx.dollarsOff);
+      if (ctx.opts.compare) for (const o of all) if (o.status === "C") ctx.savedOffer(o);
+      const todo = await ctx.prioritize(all.filter((o) => o.status !== "C"), ctx.dollarsOff);
       ctx.found(all.length, all.length - todo.length);
 
       for (const o of todo) {
-        await ctx.clip(async () => {
+        const ok = await ctx.clip(async () => {
           const pgm = o.offerPgm || "SC";
           const res = await fetch(`${API}/offers/clip?storeId=${encodeURIComponent(s.storeId)}`, {
             method: "POST",
@@ -106,6 +107,7 @@
           const body = await res.json().catch(() => ({}));
           return body?.items?.[0]?.status === 1;
         }, [450, 950], ctx.dollarsOff(o));
+        if (ok) ctx.savedOffer(o);
       }
     },
   });

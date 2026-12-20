@@ -10,6 +10,18 @@ Worked on weekly. The core (clipping at every supported store) stays free.
 - [ ] Set up a donation page (GitHub Sponsors or Ko-fi), then set `DONATE_URL` in popup.js and uncomment `.github/FUNDING.yml`.
 - [ ] After approval: point the README's Install section at the store listing; post in r/Frugal and r/kroger threads asking for this.
 
+## Automatic savings progress · 2026-12-20
+
+Tested locally with synthetic offers, receipts and pages. Signed-in verification remains open.
+
+- [x] Resume independent stores after a failure, stop pending clicks and tab retries, distinguish partial runs and full cards, and show the number left. Each new run reads fresh eligibility, without removing coupons or forcing retries.
+- [x] Prioritize recognized whole-trip and free offers, Kroger fuel multipliers and repeat purchases on request. Keep discount order by default.
+- [x] Show single-offer comparisons, optional digital matches by available UPC, and 120-day price history. Separate clipped value and receipt markdowns.
+- [x] Flag the nearest detected CVS reward or high-value CVS, Walgreens or BJ's coupon expiration. Full loyalty balances remain open.
+- [ ] Verify the Dollar General prototype signed in before enabling it. Confirm the digital coupon badge and success states across both tile layouts.
+- [ ] Confirm which store feeds provide usable product barcodes and expirations. Check receipt line discounts against a redacted receipt before attributing savings to specific coupons.
+- [ ] Verify Target Circle Bonus activation separately from applying a bonus to a transaction. Check Kroger Cash Back availability, shared capacity and conflicts before offering opt-in loading. Never automate cash-out.
+
 ## Next features
 
 - [x] **Savings total** in the popup ("$184 in coupons clipped this month"). Kroger's list has `savings`; Walgreens and BJ's adapters already read the "$" amount from card text; others need the value parsed from the offer.
@@ -51,8 +63,7 @@ Worked on weekly. The core (clipping at every supported store) stays free.
   with what to do; Stop button; runs no longer die when Chrome idles the
   background worker.
 - [x] **Stacks**: one list per product of every exact deal (coupons.com,
-  Checkout 51, Ibotta). Next: add the store's own digital coupons (the
-  Albertsons gallery) to the stack. Candidate for the paid tier.
+  Checkout 51, Ibotta). Store digital discounts now appear as optional alternatives when barcode coverage is available.
 - [ ] **BJ's: recover from "Please refresh the page"** by reloading and continuing instead of stopping.
 - [ ] **Firefox version**: background needs `background.scripts` alongside `service_worker`; publish on addons.mozilla.org.
 - [x] **A page per store** ("How to clip all Kroger digital coupons"), which is how OttoClipper ranks in search. Built by `scripts/build-pages.mjs` into `docs/`.
@@ -73,7 +84,7 @@ guesses.
 - [x] United Family stores on the Albertsons system: United Supermarkets, Market Street, Amigos, Albertsons Market (now `shop<name>.com`; same `window.AB`/`SWY`, `/loyalty/coupons-deals` and banner = domain). Added 2026-11-13; still to try with a signed-in account.
 - [ ] Ahold Delhaize: Stop & Shop, Giant Food, GIANT, Martin's, Food Lion, Hannaford. Probably one shared backend, so one adapter. Checked 2026-11-13 (signed out): Stop & Shop's menu links to `/coupons`; Giant Food, GIANT, Martin's and Food Lion send `/coupons` to their home page when signed out (find the real path signed in); Food Lion lives at `foodlion.com` (no www); Hannaford showed a bot check, so it wasn't looked at.
 - [ ] Harris Teeter (Kroger-owned, separate site).
-- [ ] Publix, Meijer mPerks, ShopRite, Dollar General, Hy-Vee, Wegmans.
+- [ ] Publix, Meijer mPerks, ShopRite, Hy-Vee, Wegmans.
 - [x] Chase Offers (the card the page has open; other cards still to do).
 - [ ] Card offers: Amex, Citi, Bank of America, Capital One. Bank sites are strict about automation and hold far more sensitive accounts: drive the page's own buttons only, go slowly, and stop at any challenge.
 
@@ -103,7 +114,7 @@ The basic clipping stays free. Ideas for an optional upgrade:
 
 ## High-ROI Money-Saving Avenues (Antigravity Suggestions)
 
-Ideas added during the 2026-11-15 review to maximize actual dollars saved within CouponSweep's local-only, no-password architecture:
+These are the original 2026-11-15 proposals. See the progress above for implemented portions. Combinations and illustrative dollar amounts below still need verification.
 
 - [ ] **4-way "true stacking" with store digital coupons & conflict warnings**:
   `albertsons.js`, `kroger.js`, `heb.js`, and `target.js` already download every store coupon (and Albertsons fetches `transformOfferbyUpc=y`). Save those store offers locally so `buildStacks` in `background.js` shows **Store Digital + Printable (`coupons.com`) + Ibotta + Checkout 51** on one row, flags "free / moneymaker" combos, and warns on non-stackable pairs (e.g., Walmart Cash and Ibotta share the same offer pool and do not stack).
