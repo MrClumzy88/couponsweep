@@ -75,6 +75,8 @@ a { color: var(--accent); }
 .due-soon { font-weight: 700; color: var(--warn); }
 
 /* Before you shop */
+#price-search { width: 100%; padding: 8px; margin-bottom: 8px; border: 1px solid var(--line); color: inherit; background: var(--card); border-radius: 6px; }
+#price-detail summary { cursor: pointer; }
 .table-wrap { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: top; font-size: 14px; }

@@ -8,7 +8,8 @@ import { STORES, sortStores } from "./stores.js";
 import { ibottaStoreUrl, IBOTTA_ALL_GROCERY, CHECKOUT51, FETCH } from "./rebates.js";
 import { C51_UPLOAD } from "./checkout51.js";
 import { buildTodos, day } from "./rebate-todos.js";
-import { ago, plural, liveMap, saveSettings, watchStorage } from "./util.js";
+import { receiptInsights } from "./matcher.js";
+import { money, ago, plural, liveMap, saveSettings, watchStorage } from "./util.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter((k) => k != null)); return e; };
@@ -113,6 +114,29 @@ function renderStacks() {
       el("td", { className: "num", textContent: best ? "$" + best.toFixed(2) : "—" }));
   }));
 }
+
+// Read the larger receipt data once per sync, never per clipping update.
+let prices = [];
+function renderPrices() {
+  const q = $("price-search").value.trim().toLowerCase();
+  const matches = prices.filter(p => p.name.toLowerCase().includes(q));
+  $("price-rows").replaceChildren(...matches.map(({ name, latest, low, count }) =>
+    el("tr", {}, ...[title(name), count, money(latest.unit), money(low.unit),
+      [low.store, day(low.at)].filter(Boolean).join(" · ")].map(textContent => el("td", { textContent })))));
+  if (!matches.length) $("price-rows").append(el("tr", {}, el("td", { colSpan: 5, textContent: "No products match." })));
+}
+$("price-search").addEventListener("input", renderPrices);
+watchStorage(["purchases"], ({ purchases }) => {
+  const { centsOff, covered, rows } = receiptInsights(Object.values(purchases?.receipts || {}));
+  prices = rows;
+  $("price-book").hidden = !covered && !rows.length;
+  $("markdowns").hidden = !covered;
+  $("markdowns").textContent = money(centsOff / 100) + " below regular prices on " +
+    plural(covered, "receipt") + " with comparable prices this month. Includes sales and other discounts.";
+  $("price-detail").hidden = !rows.length;
+  $("price-summary").textContent = "Compare prices for " + plural(rows.length, "repeat purchase");
+  renderPrices();
+});
 
 // ── Maybe ────────────────────────────────────────────────────────────────
 function renderMaybe() {

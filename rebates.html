@@ -62,6 +62,20 @@
       <p id="stacks-empty" class="hint" hidden>No deals on your usual items right now. Offers change every week.</p>
     </section>
 
+    <section id="price-book" hidden>
+      <h2>Your receipt prices</h2>
+      <p id="markdowns"></p>
+      <details id="price-detail">
+        <summary id="price-summary"></summary>
+        <p class="hint">Last 120 days, by barcode. Prices per receipt unit include store discounts. Check package sizes and weights before comparing.</p>
+        <input id="price-search" type="search" aria-label="Filter receipt products" placeholder="Find a product">
+        <div class="table-wrap">
+          <table><thead><tr><th>Product</th><th>Trips</th><th>Last paid</th><th>Lowest paid</th><th>Where and when</th></tr></thead>
+            <tbody id="price-rows"></tbody></table>
+        </div>
+      </details>
+    </section>
+
     <section id="maybe-box" hidden>
       <details>
         <summary id="maybe-title">Maybe: check these yourself</summary>

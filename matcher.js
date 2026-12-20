@@ -420,6 +420,48 @@ export function buildStacks(items, sources) {
   return stacks.sort((a, b) => b.deals.length - a.deals.length || b.best - a.best);
 }
 
+// Receipt prices include store sales. They can't tell us which extension
+// action, if any, produced a discount. Skip missing prices and legacy zeros.
+export function receiptInsights(receipts, now = Date.now()) {
+  const month = new Date(now);
+  month.setDate(1);
+  month.setHours(0, 0, 0, 0);
+  const products = new Map();
+  let centsOff = 0, covered = 0;
+  for (const receipt of receipts) {
+    const at = Date.parse(receipt.at);
+    if (!(at <= now && now - at <= 120 * 864e5)) continue;
+    let comparable = false;
+    for (const item of receipt.items || []) {
+      if (!Number.isFinite(item.price) || item.price < 0 || !(Number(item.qty) > 0)) continue;
+      const cents = Math.round(item.price * 100);
+      if (at >= month && Number.isFinite(item.regular) && item.regular > 0) {
+        centsOff += Math.max(0, Math.round(item.regular * 100) - cents);
+        comparable = true;
+      }
+      if (!item.name || !barcode(item.upc) || (!cents && !item.regular)) continue;
+      const key = barcode(item.upc);
+      if (!products.has(key)) products.set(key, new Map());
+      const trips = products.get(key);
+      const trip = trips.get(receipt.id) || { name: item.name, qty: 0, cents: 0, at, store: receipt.store };
+      trip.qty += Number(item.qty);
+      trip.cents += cents;
+      trips.set(receipt.id, trip);
+    }
+    if (comparable) covered++;
+  }
+  const rows = [];
+  for (const trips of products.values()) {
+    if (trips.size < 2) continue;
+    const prices = [...trips.values()].sort((a, b) => b.at - a.at)
+      .map(t => ({ ...t, unit: Math.round(t.cents / t.qty) / 100 }));
+    const latest = prices[0];
+    const low = prices.reduce((a, b) => a.unit <= b.unit ? a : b);
+    rows.push({ name: latest.name, latest, low, count: prices.length });
+  }
+  return { centsOff, covered, rows: rows.sort((a, b) => b.latest.at - a.latest.at || a.name.localeCompare(b.name)) };
+}
+
 // ── Fetch ─────────────────────────────────────────────────────────────────
 // Fetch pays points on any receipt scanned in its app within 14 days, so
 // this just lists the ones still in time, newest first.

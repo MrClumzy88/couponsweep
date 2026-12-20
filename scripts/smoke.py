@@ -45,7 +45,7 @@ with sync_playwright() as pw, TemporaryDirectory() as profile:
         worker = (context.service_workers or [context.wait_for_event("serviceworker")])[0]
         base = worker.url.rsplit("/", 1)[0]
         receipts = {str(i): {"id": str(i), "at": (datetime.now() - timedelta(hours=i)).isoformat(),
-                             "items": [{"name": "Acme Oat Milk"}]} for i in [1, 2]}
+                             "items": [{"name": "Acme Oat Milk", "upc": "12345678", "qty": 1, "regular": 5, "price": i + 1}]} for i in [1, 2]}
         worker.evaluate("(receipts) => chrome.storage.local.set({purchases:{receipts}, settings:{acknowledged:true,enabled:{kroger:true}}})", receipts)
         store = context.new_page()
         store.goto("https://www.kroger.com/savings/cl/coupons/")
@@ -60,6 +60,11 @@ with sync_playwright() as pw, TemporaryDirectory() as profile:
         result = popup.evaluate("() => chrome.storage.local.get('results')")["results"]["kroger"]
         assert result["status"] == "ok" and result["clipped"] == 3, result
         assert clips == ["fuel", "usual", "other"], clips
+        popup.goto(base + "/rebates.html")
+        popup.locator("#price-summary").click(timeout=4000)
+        assert "$2" in popup.locator("#price-rows").inner_text()
+        popup.locator("#price-search").fill("soap")
+        assert "No products" in popup.locator("#price-rows").inner_text()
         print("Offline Chromium passed", clips)
     finally:
         context.close()

@@ -1,7 +1,7 @@
 // Exercise the real page runner and worker with no site access or browser profile.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { priorityOrder, matchCouponsCom, buildStacks } from "../matcher.js";
+import { receiptInsights, priorityOrder, matchCouponsCom, buildStacks } from "../matcher.js";
 import vm from "node:vm";
 import { test } from "node:test";
 
@@ -101,6 +101,20 @@ test("similar UPCs stay separate and overlapping offers are alternatives", () =>
   assert.equal(stacks.length, 1);
   assert.equal(stacks[0].best, 2);
   assert.equal(stacks[0].total, undefined);
+});
+
+test("receipt prices compare quantities and ignore missing and legacy zero amounts", () => {
+  const now = new Date(2026, 5, 20).getTime();
+  const item = { name: "Soap", upc: "12345678", qty: 2, regular: 10, price: 6 };
+  const receipts = [[item, item], [{ ...item, qty: 1, price: 2, regular: 3 }],
+    [{ ...item, price: null }], [{ ...item, price: 0, regular: undefined }]]
+    .map((items, id) => ({ id, items, at: new Date(now - id * 864e5).toISOString() }));
+  const report = receiptInsights(receipts, now);
+  assert.equal(report.centsOff, 900);
+  assert.equal(report.covered, 2);
+  assert.equal(report.rows[0].count, 2);
+  assert.equal(report.rows[0].latest.unit, 3);
+  assert.equal(report.rows[0].low.unit, 2);
 });
 
 test("one stopped or broken store leaves other stores and summary intact", async () => {

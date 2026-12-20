@@ -605,7 +605,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   } else if (msg.type === "gbc:purchases" && sender.tab) {
     pendingPurchases.get(sender.tab.id)?.resolve(msg.data || {});
   } else if (msg.type === "gbc:purchases-progress" && sender.tab) {
-    pendingPurchases.get(sender.tab.id)?.touch?.();
+    if (!pendingPurchases.has(sender.tab.id)) return;
+    pendingPurchases.get(sender.tab.id).touch();
     setLive("ibotta", `Reading receipts… ${msg.data.done} of ${msg.data.of}`);
   } else if (msg.type === "gbc:progress" && sender.tab) {
     setLive(msg.data.store, msg.data.text);
@@ -655,6 +656,7 @@ function stopRuns(storeId = null) {
   for (const [tabId, entry] of pendingPurchases) {
     if (storeId && entry.storeId !== storeId) continue;
     pendingPurchases.delete(tabId);
+    chrome.tabs.sendMessage(tabId, { type: "gbc-stop" }).catch(() => {});
     entry.resolve({ error: "stopped", message: "Stopped." });
   }
 }
