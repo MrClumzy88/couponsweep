@@ -14,11 +14,12 @@ async function simulate({ adapter, opts = {}, stop = false, fetch }) {
     querySelector: node, addEventListener() {}, remove() {},
   });
   const window = new EventTarget();
+  window.AB = { userInfo: { SWY_SHOP_TOKEN: "fixture", branchId: 1, UUID: "demo" } };
   window.__gbcKrogerCtx = { "x-laf-object": "test" };
   const context = vm.createContext({
     window, document: { cookie: "fiatsCookie=DSI_1; visitorId=fixture", body: node(), documentElement: node(), createElement: node, getElementById: () => null },
     CustomEvent, MutationObserver: class { observe() {} }, setTimeout() {},
-    location: { hostname: "www.kroger.com", pathname: "/" }, fetch, console, Headers, URLSearchParams,
+    location: { hostname: adapter === "albertsons" ? "www.albertsons.com" : "www.kroger.com", pathname: "/" }, fetch, console, Headers, URLSearchParams,
   });
   vm.runInContext(source("content/runner.js"), context);
   if (typeof adapter === "string") vm.runInContext(source("content/" + adapter + ".js"), context);
@@ -172,6 +173,55 @@ test("Target reaches later coupons after an empty grid page and stops on a rate 
   assert.equal(r.already, 1);
 });
 
+async function albertsons(offers, opts = {}, status = 200) {
+  let lists = 0;
+  const requests = [];
+  const r = await simulate({ adapter: "albertsons", opts, fetch: async (url, init) => {
+    if (!init.body) {
+      lists++;
+      return Response.json({ offers });
+    }
+    const { items } = JSON.parse(init.body);
+    requests.push(items);
+    return Response.json({ items: [{ status: 1 }] }, { status });
+  } });
+  assert.equal(lists, 1);
+  return { r, requests };
+}
+
+test("Albertsons clips once per program and ID, preserving duplicate barcode coverage", async () => {
+  const offers = [
+    { offerId: 1, title: "Save $2", upc: "12345678" },
+    { offerId: "1", offerPgm: "SC", title: "Save $2", upc: "23456789" },
+    { offerId: "1", offerPgm: "MF", title: "Save $5" },
+    { offerId: 2, title: "Save $10" }, { offerId: 2, status: "C" },
+    { offerId: 3, deleted: true },
+  ];
+  const { r, requests } = await albertsons(offers, { compare: true });
+  assert.deepEqual([r.total, r.already, r.clipped, r.savings], [3, 1, 2, 7]);
+  assert.deepEqual(requests, ["MF", "SC"].map(itemType =>
+    ["C", "L"].map(clipType => ({ itemType, clipType, itemId: "1" }))));
+  assert.deepEqual(r.digital.flatMap(o => o.upcs), ["12345678", "23456789"]);
+  const ranked = await albertsons(offers, { smart: true, rank: labels => {
+    assert.deepEqual(labels, ["Save $5", "Save $2"]);
+    return [1, 0];
+  } });
+  assert.equal(ranked.requests[0][0].itemType, "SC");
+  assert.equal(ranked.r.digital, undefined);
+});
+
+test("Albertsons rechecks the gallery, skips saved offers and stops at the first block", async () => {
+  const offers = { a: { offerId: "a", status: "C" }, b: { offerId: "b", status: "C" } };
+  const saved = await albertsons(offers);
+  assert.equal(saved.requests.length, 0);
+  assert.equal(saved.r.already, 2);
+  offers.a.status = offers.b.status = "U";
+  const blocked = await albertsons(offers, {}, 429);
+  assert.equal(blocked.requests.length, 1);
+  assert.equal(blocked.r.status, "blocked");
+  assert.equal((await albertsons(null)).r.status, "error");
+});
+
 test("receipt sync stops at the first rate limit and does not read the next receipt", async () => {
   const window = new EventTarget();
   const requests = [];
@@ -179,7 +229,7 @@ test("receipt sync stops at the first rate limit and does not read the next rece
     const { params } = JSON.parse(init.body);
     requests.push(params.id || "list");
     if (params.id) return new Response(null, { status: 429 });
-    return Response.json({ receipts: ["first", "second"].map(_id => ({
+    return Response.json({ receipts: [42, "first", "second"].map(_id => ({
       _id, source: "INSTORE", posDateTime: new Date().toISOString(),
     })) });
   };
@@ -189,7 +239,7 @@ test("receipt sync stops at the first rate limit and does not read the next rece
   window.addEventListener("gbc:sleep", e => send("wake", JSON.parse(e.detail).id));
   await window.fetch("/order-account/api/instore", { body: JSON.stringify({ params: { clubcard: "demo" }, token: "fixture" }) });
   const done = new Promise(resolve => window.addEventListener("gbc:purchases", e => resolve(JSON.parse(e.detail))));
-  send("sync-purchases", {});
+  send("sync-purchases", { known: ["42"] });
   assert.equal((await done).error, "blocked");
   assert.deepEqual(requests, ["list", "list", "first"]);
 });

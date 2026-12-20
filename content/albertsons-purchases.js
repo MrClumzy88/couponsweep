@@ -83,7 +83,7 @@
     const stopped = () => current !== generation;
     let req = {};
     try { req = JSON.parse(e.detail); } catch {}
-    const known = new Set(req.known || []);
+    const known = new Set((req.known || []).map(String));
     const days = req.days || 120;
     try {
       for (let t = 0; !template && t < 40; t++) {
@@ -97,7 +97,14 @@
       const list = (await call({})).receipts || [];
       if (stopped()) return;
       const cutoff = Date.now() - days * 864e5;
-      const wanted = list.filter((r) => r.source === "INSTORE" && Date.parse(r.posDateTime) >= cutoff && !known.has(r._id));
+      // chrome.storage object keys are strings even if the site lists numeric IDs.
+      const wanted = list.filter(r => {
+        if (r.source !== "INSTORE" || r._id == null || !(Date.parse(r.posDateTime) >= cutoff)) return false;
+        const id = String(r._id);
+        if (!id || known.has(id)) return false;
+        known.add(id);
+        return true;
+      });
       const receipts = [];
       for (const r of wanted) {
         if (stopped()) return;
