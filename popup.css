@@ -122,6 +122,7 @@ summary { cursor: pointer; color: var(--muted); padding: 4px 0; }
 #more-stores .run, #more-stores .result { display: none; }
 .daily { display: flex; gap: 6px; align-items: center; margin-top: 12px; color: var(--muted); }
 .daily.sub-option { margin-top: 4px; padding-left: 20px; }
+#expiring a { display: block; color: var(--warn); margin: 6px 0; }
 .priority { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
 .priority summary { cursor: pointer; font-weight: 600; }
 .priority .daily { margin-top: 6px; color: var(--fg); }

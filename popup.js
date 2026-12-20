@@ -1,6 +1,6 @@
 import { STORES, storeById, sortStores } from "./stores.js";
 import { summary, day } from "./rebate-todos.js";
-import { ago, money, plural, liveMap, saveSettings, watchStorage } from "./util.js";
+import { ago, expiryMessage, money, plural, liveMap, saveSettings, watchStorage } from "./util.js";
 
 const mine = document.getElementById("stores");
 const more = document.getElementById("more-stores");
@@ -105,6 +105,14 @@ function render({ results = {}, live: running, history, rebates, rebateDone }) {
   if (busy) live.textContent = `Working on ${names.join(", ")}…`;
   applyStoreFilter();
   renderMonth(history);
+  const reminders = ordered.filter(isMine).map(s => {
+    const message = expiryMessage(s.name, results[s.id]?.expiring);
+    if (!message) return null;
+    const link = document.createElement("a");
+    Object.assign(link, { href: s.url, target: "_blank", rel: "noopener", textContent: message });
+    return link;
+  }).filter(Boolean);
+  document.getElementById("expiring").replaceChildren(...reminders);
   renderRebatesCard(rebates, rebateDone, now.ibotta);
 }
 

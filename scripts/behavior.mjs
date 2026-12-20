@@ -1,6 +1,7 @@
 // Exercise the real page runner and worker with no site access or browser profile.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { expiryMessage } from "../util.js";
 import { receiptInsights, priorityOrder, matchCouponsCom, buildStacks } from "../matcher.js";
 import vm from "node:vm";
 import { test } from "node:test";
@@ -117,6 +118,21 @@ test("receipt prices compare quantities and ignore missing and legacy zero amoun
   assert.equal(report.rows[0].low.unit, 2);
 });
 
+test("reminders require a confirmed date, honor calendar days and expire", async () => {
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const label = tomorrow.toLocaleDateString("en-US");
+  const r = await simulate({ adapter: ctx => {
+    ctx.rememberExpiry("Exp. 02/31/26", 99);
+    ctx.rememberExpiry("No date", 80);
+    ctx.rememberExpiry("Expires " + label, 3);
+    ctx.rememberExpiry("Expires " + label, 2, true);
+  } });
+  assert.equal(expiryMessage("CVS", r.expiring), "CVS · $2 ExtraBucks expire tomorrow if unused.");
+  assert.equal(expiryMessage("CVS", r.expiring, r.expiring.end + 1), "");
+  assert.equal(expiryMessage("CVS", r.expiring, r.expiring.end - 6 * 864e5), "");
+});
+
 test("one stopped or broken store leaves other stores and summary intact", async () => {
   const calls = [], badges = [], notices = [];
   const event = { addListener() {} };
@@ -128,7 +144,7 @@ test("one stopped or broken store leaves other stores and summary intact", async
       action: { setBadgeBackgroundColor() {}, setBadgeText: b => badges.push(b.text) },
       storage: { local: { get: async () => ({}), set: async () => {} } },
     },
-    STORES: [], sortStores: () => [], runnable: () => true, liveMap: () => ({}),
+    expiryMessage, STORES: [], sortStores: () => [], runnable: () => true, liveMap: () => ({}),
     storeById: id => ({ id, name: id, adapter: id === "other" ? "other" : "same" }),
     console: { error() {} }, setInterval, clearInterval, plural: n => String(n),
     mockRun: async store => {

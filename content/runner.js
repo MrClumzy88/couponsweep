@@ -178,6 +178,22 @@
 
     const ctx = {
       opts, // Per-run settings from the background (Ibotta's mode and offer ids).
+      // Only confirmed on-card offers with explicit dates. Keep the nearest
+      // date and largest amount on that date, never the card or product text.
+      rememberExpiry(text, amount, reward = false) {
+        if (!(amount > 0) || (!reward && amount < 5)) return;
+        const match = String(text).match(/\bexp(?:ires?|iration(?: date)?)?\.?\s*:?\s*(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})\b/i);
+        if (!match) return;
+        const [, m, d, y] = match;
+        const year = y.length === 2 ? 2000 + Number(y) : Number(y);
+        const end = new Date(year, Number(m) - 1, Number(d), 23, 59, 59, 999);
+        if (end.getMonth() !== Number(m) - 1 || end.getDate() !== Number(d) ||
+            end < Date.now() || end - Date.now() > 95 * 864e5) return;
+        const old = result.expiring;
+        if (!old || end.getTime() < old.end || (end.getTime() === old.end && amount > old.amount)) {
+          result.expiring = { amount, end: end.getTime(), reward };
+        }
+      },
       summary: null, // An adapter can set its own closing message.
       emit,
       sleep,

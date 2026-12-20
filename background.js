@@ -22,7 +22,7 @@ import { STORES, storeById, runnable, sortStores } from "./stores.js";
 import { ibottaStoreUrl } from "./rebates.js";
 import { priorityOrder, usualItems, matchUsual, matchReceipts, matchC51, matchCouponsCom, buildStacks, fetchList } from "./matcher.js";
 import { fetchC51Offers, toMatcherOffers, c51Week } from "./checkout51.js";
-import { DAY, wait, money, plural, liveMap } from "./util.js";
+import { DAY, expiryMessage, wait, money, plural, liveMap } from "./util.js";
 
 const RUN_TIMEOUT_MS = 60 * 60 * 1000; // Walmart's search pass can run long.
 const DAILY_ALARM = "daily-clip";
@@ -74,7 +74,17 @@ const stoppedResult = (message = "Stopped.") => ({ status: "stopped", message })
 // Saves a store's result and, if it clipped anything, adds it to the history.
 function record(storeId, result) {
   const at = Date.now();
-  update("results", (results = {}) => ({ ...results, [storeId]: { ...result, at } }));
+  update("results", (results = {}) => {
+    const last = results[storeId]?.expiring;
+    // BJ's and Walgreens remove the button after a clip. Preserve the nearest
+    // previously seen date until it lapses. CVS rechecks all on-card rewards.
+    if (["walgreens", "bjs"].includes(storeId) && last?.end >= at &&
+        (!result.expiring || last.end < result.expiring.end ||
+        (last.end === result.expiring.end && last.amount > result.expiring.amount))) {
+      result.expiring = last;
+    }
+    return { ...results, [storeId]: { ...result, at } };
+  });
   if (result.clipped > 0) {
     const cutoff = at - HISTORY_DAYS * DAY;
     update("history", (history = []) => [
@@ -515,7 +525,9 @@ async function finish(outcomes, auto) {
   chrome.action.setBadgeText({ text: attention.length ? "!" : clipped ? String(clipped) : "" });
 
   const { notify } = await getSettings();
-  if (!auto || !notify || (!clipped && !attention.length)) return;
+  if (!auto || !notify) return;
+  const reminders = outcomes.filter(o => expiryMessage(o.store.name, o.result.expiring));
+  if (!clipped && !attention.length && !reminders.length) return;
 
   const lines = [];
   if (clipped) {
@@ -525,6 +537,7 @@ async function finish(outcomes, auto) {
   if (attention.length) {
     lines.push(`Check results: ${attention.map((o) => `${o.store.name} (${reason(o.result)})`).join(", ")}.`);
   }
+  for (const o of reminders) lines.push(expiryMessage(o.store.name, o.result.expiring));
   chrome.notifications?.create(NOTIFICATION, {
     type: "basic",
     iconUrl: "icons/icon-128.png",
@@ -532,7 +545,7 @@ async function finish(outcomes, auto) {
     message: lines.join("\n"),
     priority: 0,
   });
-  await chrome.storage.local.set({ attentionUrl: attention[0]?.store.url || null });
+  await chrome.storage.local.set({ attentionUrl: attention[0]?.store.url || reminders[0]?.store.url || null });
 }
 
 // Clicking the notification opens the first store that needs the user.

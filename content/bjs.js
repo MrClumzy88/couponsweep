@@ -32,13 +32,15 @@
 
       let failStreak = 0;
       for (const b of todo) {
-        const value = ctx.dollarsOff(ctx.cardText(b)); // Read before the button changes.
+        const text = ctx.cardText(b);
+        const value = ctx.dollarsOff(text); // Read before the button changes.
         const ok = await ctx.clip(async () => {
           if (!b.isConnected) return false;
           b.scrollIntoView({ block: "center" });
           b.click();
           return ctx.waitFor(() => clipped(b), 6000);
         }, [450, 900], value);
+        if (ok) ctx.rememberExpiry(text, value);
         failStreak = ok ? 0 : failStreak + 1;
         if (failStreak >= 5) {
           if (/please refresh the page/i.test(document.body.innerText)) {

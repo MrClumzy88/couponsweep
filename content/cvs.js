@@ -26,6 +26,12 @@
       await ctx.scrollToLoad(() => coupons().length, { max: 200 });
 
       const all = coupons();
+      const expiry = text => {
+        const reward = text.match(/\$\s?(\d{1,3}(?:\.\d{1,2})?)\s*extrabucks\b/i);
+        if (reward && !/\b(?:earn|get|spend|buy)\b/i.test(text)) ctx.rememberExpiry(text, Number(reward[1]), true);
+        else if (!reward) ctx.rememberExpiry(text, ctx.dollarsOff(text));
+      };
+      for (const c of all) if (onCard(c)) expiry(c.innerText);
       const todo = all.filter((c) => !onCard(c) && sendButton(c));
       ctx.found(all.length, all.length - todo.length);
 
@@ -36,7 +42,8 @@
 
       let failStreak = 0;
       for (const c of todo) {
-        const value = ctx.dollarsOff(c.innerText); // Read before the card changes.
+        const text = c.innerText;
+        const value = ctx.dollarsOff(text); // Read before the card changes.
         const ok = await ctx.clip(async () => {
           const button = sendButton(c);
           if (!button) return onCard(c);
@@ -46,6 +53,7 @@
           await ctx.sleep(800);
           return onCard(c);
         }, [700, 1400], value);
+        if (ok) expiry(text);
         failStreak = ok || refusedByCvs(c) ? 0 : failStreak + 1;
         if (failStreak >= 5) throw ctx.fail("blocked", "CVS stopped accepting coupons. Wait a while, reload the page, and run again.");
       }

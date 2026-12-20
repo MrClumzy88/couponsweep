@@ -29,6 +29,8 @@ and sends nothing anywhere except to the store itself.
 - **Gentle on your account.** One coupon at a time with pauses, and it stops the moment a store pushes back.
 - **Works in Chrome, Edge and Brave.**
 
+**Expiration reminders.** The popup and daily summary flag the nearest recognized expiration within three days for each supported store. CVS checks on-card ExtraBucks and $5+ coupons. Walgreens and BJ's track newly clipped $5+ offers. This needs a visible numeric expiration date including the year. Check whether you already used the offer.
+
 **Receipt prices.** On the rebates page, *Your receipt prices* compares repeat purchases by barcode over 120 days. New Albertsons-family receipts include regular prices when available. The monthly difference includes store sales and other markdowns, so it cannot identify savings attributable to CouponSweep. The comparison table lists the best single offer per product because redemption terms may conflict.
 
 ## Supported stores
