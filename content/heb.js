@@ -68,6 +68,7 @@
       if (!signedIn) throw ctx.fail("login", "Sign in to heb.com first, then run again.");
 
       const all = [...coupons.values()];
+      if (ctx.opts.compare) for (const o of all) if (o.clippedStatus === "CLIPPED") ctx.savedOffer(o);
       const todo = await ctx.prioritize(all.filter((c) => c.clippedStatus !== "CLIPPED"), ctx.dollarsOff);
       ctx.found(all.length, all.length - todo.length);
 
@@ -76,7 +77,7 @@
       for (const c of todo) {
         const groupId = c.groupDetails?.groupId;
         if (groupId && groupsDone.has(groupId)) continue;
-        await ctx.clip(async () => {
+        const ok = await ctx.clip(async () => {
           const res = groupId
             ? await gql(CLIP_GROUP, { id: Number(groupId) })
             : await gql(CLIP, { id: c.id });
@@ -89,6 +90,7 @@
           const typename = groupId ? res.data?.clipGroup?.__typename : res.data?.clip?.__typename;
           return typename === "CouponV2" || typename === "CouponGroup";
         }, [300, 700], ctx.dollarsOff(c));
+        if (ok) ctx.savedOffer(c);
         if (groupId) groupsDone.add(groupId);
       }
     },

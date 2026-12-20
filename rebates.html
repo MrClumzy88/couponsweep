@@ -52,10 +52,12 @@
 
     <section id="shop-box">
       <h2>Before you shop</h2>
+      <label><input type="checkbox" id="compare"> Include digital coupons from future clipping runs</label>
+      <p class="hint">Uses matching barcodes on saved receipts for Kroger, Albertsons, Target and H-E-B when available. Shows offers seen on your card in the last 24 hours. Check availability before shopping.</p>
       <p class="hint">Compare offers for the same product. Check the store, minimum quantity and terms before combining. A manufacturer coupon can rule out cash back.</p>
       <div class="table-wrap">
         <table id="stacks">
-          <thead><tr><th>Item</th><th>coupons.com</th><th>Checkout 51</th><th>Ibotta</th><th class="num">Best single offer</th></tr></thead>
+          <thead><tr><th>Item</th><th id="digital-heading" hidden>Store</th><th>coupons.com</th><th>Checkout 51</th><th>Ibotta</th><th class="num">Best single offer</th></tr></thead>
           <tbody></tbody>
         </table>
       </div>

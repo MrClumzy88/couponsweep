@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { expiryMessage } from "../util.js";
-import { receiptInsights, priorityOrder, matchCouponsCom, buildStacks } from "../matcher.js";
+import { digitalMatches, receiptInsights, priorityOrder, matchCouponsCom, buildStacks } from "../matcher.js";
 import vm from "node:vm";
 import { test } from "node:test";
 
@@ -131,6 +131,17 @@ test("reminders require a confirmed date, honor calendar days and expire", async
   assert.equal(expiryMessage("CVS", r.expiring), "CVS · $2 ExtraBucks expire tomorrow if unused.");
   assert.equal(expiryMessage("CVS", r.expiring, r.expiring.end + 1), "");
   assert.equal(expiryMessage("CVS", r.expiring, r.expiring.end - 6 * 864e5), "");
+});
+
+test("digital comparisons expire, discard unrelated barcodes and never imply redemption", () => {
+  const now = Date.now();
+  const items = [{ upc: "12345678" }];
+  const matches = digitalMatches([
+    { amount: 2, upcs: ["12345678", "23456789"] },
+    { amount: 3, upcs: ["12345678"], until: now - 1 },
+    { amount: 4, upcs: ["23456789"] },
+  ], items, now);
+  assert.deepEqual(matches, [{ amount: 2, upc: "12345678", until: now + 864e5 }]);
 });
 
 test("one stopped or broken store leaves other stores and summary intact", async () => {

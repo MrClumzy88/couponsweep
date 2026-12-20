@@ -176,7 +176,21 @@
       emit("gbc:progress", { ...result, text });
     };
 
+    const digital = [];
     const ctx = {
+      // Only confirmed offers and explicit product barcodes. No account
+      // fields, IDs, raw offer objects or receipt information cross here.
+      savedOffer(o, amount = dollarsOff(o)) {
+        if (!opts.compare || !(amount > 0 && amount < 100) || digital.length >= 500) return;
+        const codes = o.upcs ?? o.upcList ?? o.productUpcs ?? o.upc;
+        if (!codes) return;
+        const upcs = (Array.isArray(codes) ? codes : [codes]).slice(0, 200)
+          .map(v => String(v?.upc ?? v)).filter(v => /^\d{6,14}$/.test(v));
+        if (!upcs.length) return;
+        const expiration = o.expirationDate ?? o.expiration ?? o.endDate;
+        if (expiration && !(Date.parse(expiration) > Date.now())) return;
+        digital.push({ amount, upcs, until: expiration ? Date.parse(expiration) : null });
+      },
       opts, // Per-run settings from the background (Ibotta's mode and offer ids).
       // Only confirmed on-card offers with explicit dates. Keep the nearest
       // date and largest amount on that date, never the card or product text.
@@ -324,6 +338,7 @@
     const btn = panel.querySelector('[data-role="btn"]');
     btn.textContent = "Close";
     if (result.status === "ok") autoDismiss();
+    if (digital.length) result.digital = digital;
     emit("gbc:done", result);
   }
 

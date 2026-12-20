@@ -31,6 +31,8 @@ and sends nothing anywhere except to the store itself.
 
 **Expiration reminders.** The popup and daily summary flag the nearest recognized expiration within three days for each supported store. CVS checks on-card ExtraBucks and $5+ coupons. Walgreens and BJ's track newly clipped $5+ offers. This needs a visible numeric expiration date including the year. Check whether you already used the offer.
 
+**Compare digital coupons.** On the rebates page, select *Include digital coupons* after syncing receipts. Future toolbar and daily runs can show checked stores' confirmed coupons alongside rebates when the store supplies a covered barcode and a dollar value. Coverage varies. The table shows the highest matching store discount seen in the past day, subject to redemption rules and availability.
+
 **Receipt prices.** On the rebates page, *Your receipt prices* compares repeat purchases by barcode over 120 days. New Albertsons-family receipts include regular prices when available. The monthly difference includes store sales and other markdowns, so it cannot identify savings attributable to CouponSweep. The comparison table lists the best single offer per product because redemption terms may conflict.
 
 **In development.** Dollar General has an offline-tested digital coupon adapter. It stays disabled pending signed-in verification and requests no site permissions.

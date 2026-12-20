@@ -396,6 +396,24 @@ export function matchCouponsCom(offers, items) {
   return out.sort((a, b) => b.offer.amount - a.offer.amount);
 }
 
+// Reduce a clipping run to matching receipt barcodes and known discounts.
+// A snapshot is informational and only relevant until the next day.
+export function digitalMatches(offers, items, now = Date.now()) {
+  const best = new Map();
+  for (const o of offers) {
+    if (!Number.isFinite(o?.amount) || o.amount <= 0 || o.amount >= 100 || !Array.isArray(o.upcs)) continue;
+    const until = Math.min(now + 864e5, o.until ?? Infinity);
+    if (!(until > now)) continue;
+    const matches = barcodeIndex(o.upcs.slice(0, 200));
+    for (const item of items) {
+      if (matches(item.upc) && (best.get(item.upc)?.amount || 0) < o.amount) {
+        best.set(item.upc, { upc: item.upc, amount: o.amount, until });
+      }
+    }
+  }
+  return [...best.values()];
+}
+
 // ── Stacks ────────────────────────────────────────────────────────────────
 // Every deal that applies to one product you buy, across the store's coupons,
 // coupons.com, Checkout 51 and Ibotta (exact matches only). `sources` is

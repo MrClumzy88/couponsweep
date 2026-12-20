@@ -93,6 +93,7 @@
       }
 
       const all = [...offers.values()].filter((o) => o.offer_status === "active");
+      if (ctx.opts.compare) for (const o of all) if (o.added) ctx.savedOffer(o);
       const todo = await ctx.prioritize(all.filter((o) => !o.added && !o.auto_applied), ctx.dollarsOff);
       ctx.found(all.length, all.length - todo.length);
 
@@ -111,6 +112,7 @@
           if (!r.ok) console.log("[CouponSweep] Target save failed", o.id, r.status, await r.text().catch(() => ""));
           return r.ok;
         }, [900, 1800], ctx.dollarsOff(o));
+        if (ok) ctx.savedOffer(o);
         failStreak = ok ? 0 : failStreak + 1;
         // Usually means the saved-offers limit was reached.
         if (failStreak >= 5) throw ctx.fail("error", "Target stopped accepting saves (you may have hit its saved-offer limit).");

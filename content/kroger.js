@@ -65,6 +65,7 @@
       }
 
       const all = [...coupons.values()];
+      if (ctx.opts.compare) for (const o of all) if (o.addedToCard) ctx.savedOffer(o, Number(o.savings) || ctx.dollarsOff(o));
       const todo = await ctx.prioritize(all.filter((c) => !c.addedToCard && c.canBeAddedToCard !== false), (c) => Number(c.savings) || ctx.dollarsOff(c));
       ctx.found(all.length, all.length - todo.length);
 
@@ -86,6 +87,7 @@
           console.log("[CouponSweep] Kroger clip failed", c.id, r.status, text);
           return false;
         }, [600, 1200], Number(c.savings) || ctx.dollarsOff(c));
+        if (ok) ctx.savedOffer(c, Number(c.savings) || ctx.dollarsOff(c));
         failStreak = ok ? 0 : failStreak + 1;
         if (failStreak >= 5) throw ctx.fail("error", "Kroger stopped accepting clips. Your card may be full; check the console for details.");
       }

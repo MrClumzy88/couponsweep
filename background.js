@@ -20,7 +20,7 @@
 
 import { STORES, storeById, runnable, sortStores } from "./stores.js";
 import { ibottaStoreUrl } from "./rebates.js";
-import { priorityOrder, usualItems, matchUsual, matchReceipts, matchC51, matchCouponsCom, buildStacks, fetchList } from "./matcher.js";
+import { digitalMatches, priorityOrder, usualItems, matchUsual, matchReceipts, matchC51, matchCouponsCom, buildStacks, fetchList } from "./matcher.js";
 import { fetchC51Offers, toMatcherOffers, c51Week } from "./checkout51.js";
 import { DAY, expiryMessage, wait, money, plural, liveMap } from "./util.js";
 
@@ -427,17 +427,29 @@ async function runStore(store, auto, foreground, save = true, opts = {}, runStat
 
   const priorities = ["kroger", "albertsons", "target", "heb", "walgreens", "bjs"].includes(store.adapter)
     ? (await getSettings()).priorities : {};
+  const compare = !!priorities.compare && ["albertsons", "kroger", "target", "heb"].includes(store.adapter);
   const smart = !!(priorities.basket || priorities.usual || (priorities.fuel && store.adapter === "kroger"));
   if (isStopped(runState, store.id)) return end(stoppedResult());
   const result = await new Promise((resolve) => {
     const timer = setTimeout(() => resolve({ status: "error", message: "Timed out." }), RUN_TIMEOUT_MS);
     const settle = (r) => { clearTimeout(timer); resolve(r); };
     pending.set(tab.id, { storeId: store.id, resolve: settle, priorities: smart ? priorities : null });
-    askTab(tab.id, { type: "gbc-run", auto, opts: { ...opts, smart } }, 4).then((ok) => {
+    askTab(tab.id, { type: "gbc-run", auto, opts: { ...opts, smart, compare } }, 4).then((ok) => {
       if (!ok) settle({ status: "error", message: "The page didn't load the clipper. Reload it and try again." });
     });
   });
   pending.delete(tab.id);
+
+  const offers = result.digital;
+  delete result.digital;
+  if (compare && Array.isArray(offers)) {
+    try {
+      const { purchases, settings } = await chrome.storage.local.get(["purchases", "settings"]);
+      if (settings?.priorities?.compare && purchases?.receipts) {
+        result.matches = digitalMatches(offers.slice(0, 500), usualItems(Object.values(purchases.receipts)));
+      }
+    } catch { /* Optional comparisons must not change the clipping result. */ }
+  }
 
   // Leave the tab open when the user has to do something in it.
   if (!existing && auto && ["ok", "full"].includes(result.status)) chrome.tabs.remove(tab.id).catch(() => {});
@@ -626,7 +638,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   } else if (msg.type === "gbc:done" && sender.tab) {
     const entry = pending.get(sender.tab.id);
     if (entry) entry.resolve(msg.data);
-    else record(msg.data.store, msg.data); // Started from the on-page button rather than the popup.
+    else { delete msg.data.digital; record(msg.data.store, msg.data); } // Started from the on-page button rather than the popup.
   } else if (msg.type === "run") {
     // One store, a list of stores (the popup's "try again"), or every checked store.
     const ids = Array.isArray(msg.stores) ? msg.stores.filter((id) => typeof id === "string") : msg.store ? [msg.store] : null;
@@ -635,6 +647,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   } else if (msg.type === "stop") {
     stopRuns(msg.store || null);
     sendResponse({ ok: true });
+  } else if (msg.type === "clear-comparisons") {
+    update("results", (results = {}) => {
+      for (const result of Object.values(results)) delete result.matches;
+      return results;
+    });
   } else if (msg.type === "settings-changed") {
     syncAlarm();
   }

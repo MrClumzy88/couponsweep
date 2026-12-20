@@ -8,7 +8,7 @@ import { STORES, sortStores } from "./stores.js";
 import { ibottaStoreUrl, IBOTTA_ALL_GROCERY, CHECKOUT51, FETCH } from "./rebates.js";
 import { C51_UPLOAD } from "./checkout51.js";
 import { buildTodos, day } from "./rebate-todos.js";
-import { receiptInsights } from "./matcher.js";
+import { buildStacks, usualItems, receiptInsights } from "./matcher.js";
 import { money, ago, plural, liveMap, saveSettings, watchStorage } from "./util.js";
 
 const $ = (id) => document.getElementById(id);
@@ -96,12 +96,35 @@ function renderTodos() {
 // ── Before you shop ──────────────────────────────────────────────────────
 const SOURCES = ["coupons.com", "Checkout 51", "Ibotta"];
 const title = (s) => s.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+let receiptItems = [];
+$("compare").addEventListener("change", e => {
+  const compare = e.target.checked;
+  save({ priorities: { ...state.settings.priorities, compare } });
+  if (!compare) chrome.runtime.sendMessage({ type: "clear-comparisons" });
+});
+
 function renderStacks() {
-  const stacks = state.rebates?.stacks || [];
+  const compare = !!state.settings.priorities?.compare;
+  $("compare").checked = compare;
+  $("digital-heading").hidden = !compare;
+  const digital = [];
+  if (compare) for (const store of STORES) {
+    if (!state.settings.enabled?.[store.id]) continue;
+    for (const hit of state.results[store.id]?.matches || []) {
+      if (hit.until > Date.now()) digital.push({
+        level: "exact", upcs: [hit.upc], store: store.name,
+        offer: { name: "Seen on card", url: store.url, amount: hit.amount, value: money(hit.amount) + " off" },
+      });
+    }
+  }
+  const r = state.rebates;
+  const stacks = digital.length ? buildStacks(receiptItems, {
+    Store: digital, "coupons.com": r?.couponsCom?.usual, "Checkout 51": r?.c51?.usual, Ibotta: r?.usual,
+  }) : r?.stacks || [];
   $("stacks-empty").hidden = !!stacks.length || !state.rebates;
   $("stacks").hidden = !stacks.length;
   $("stacks").tBodies[0].replaceChildren(...stacks.map((s) => {
-    const cells = SOURCES.map((src) => {
+    const cells = (compare ? ["Store", ...SOURCES] : SOURCES).map((src) => {
       const deals = s.deals.filter((d) => d.source === src);
       if (!deals.length) {
         return src === "Ibotta" && !ibottaOn() ? el("td", {}, el("span", { className: "off", textContent: "off" })) : el("td", {}, el("span", { className: "none", textContent: "—" }));
@@ -127,7 +150,10 @@ function renderPrices() {
 }
 $("price-search").addEventListener("input", renderPrices);
 watchStorage(["purchases"], ({ purchases }) => {
-  const { centsOff, covered, rows } = receiptInsights(Object.values(purchases?.receipts || {}));
+  const receipts = Object.values(purchases?.receipts || {});
+  receiptItems = usualItems(receipts);
+  renderStacks();
+  const { centsOff, covered, rows } = receiptInsights(receipts);
   prices = rows;
   $("price-book").hidden = !covered && !rows.length;
   $("markdowns").hidden = !covered;

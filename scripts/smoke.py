@@ -8,7 +8,7 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 offers = [
     {"id": "other", "savings": 10, "description": "Shampoo"},
-    {"id": "usual", "savings": 1, "description": "Acme Oat Milk"},
+    {"id": "usual", "savings": 1, "description": "Acme Oat Milk", "upcs": ["12345678"]},
     {"id": "fuel", "savings": 0, "description": "4x Fuel Points"},
     {"id": "saved", "savings": 15, "addedToCard": True},
 ]
@@ -67,6 +67,9 @@ with sync_playwright() as pw, TemporaryDirectory() as profile:
         store = context.new_page()
         store.goto("https://www.kroger.com/savings/cl/coupons/")
         popup = context.new_page()
+        popup.goto(base + "/rebates.html")
+        popup.locator("#compare").check()
+        assert popup.evaluate("async () => (await chrome.storage.local.get('settings')).settings.priorities.compare")
         popup.goto(base + "/popup.html")
         popup.locator(".priority summary").click()
         for option in ["fuel", "usual"]:
@@ -78,6 +81,11 @@ with sync_playwright() as pw, TemporaryDirectory() as profile:
         assert result["status"] == "ok" and result["clipped"] == 3, result
         assert clips == ["fuel", "usual", "other"], clips
         popup.goto(base + "/rebates.html")
+        popup.locator("#stacks tbody tr").first.wait_for(timeout=4000)
+        assert "Kroger" in popup.locator("#stacks").inner_text()
+        assert "digital" not in result and len(result["matches"]) == 1
+        popup.locator("#compare").uncheck()
+        popup.locator("#stacks").wait_for(state="hidden", timeout=4000)
         popup.locator("#price-summary").click(timeout=4000)
         assert "$2" in popup.locator("#price-rows").inner_text()
         popup.locator("#price-search").fill("soap")

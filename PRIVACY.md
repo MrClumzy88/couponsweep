@@ -42,6 +42,9 @@ your computer, and nowhere else:
   If you enable repeat purchases, CouponSweep compares coupon text with
   saved receipt items locally. Only the order goes back to the store page.
   A store could infer preferences from that order. This never starts a receipt sync;
+- if you turn on digital coupon comparisons, matching product barcodes,
+  discount amounts and cutoff dates in each store's latest result. Comparisons
+  disappear after at most 24 hours. Turning the option off clears these matches;
 - for expiration reminders, the next detected expiration date, reward type and amount;
 - each store's last result, for example "Clipped 145 of 145 new offers" and when it ran;
 - for each run that clipped something: the store, when, how many coupons and
