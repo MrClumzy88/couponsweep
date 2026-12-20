@@ -142,7 +142,7 @@ async function askTab(tabId, msg, reloadAt, active) {
 
 // ── Rebates: receipts → matching Ibotta offers ────────────────────────────
 // Storage:
-//   purchases:    { receipts: { <id>: {id, at, banner, store, total, items} }, syncedAt }
+//   purchases:    { receipts: { <id>: {id, at, banner, store, total, items} }, syncedAt (last change) }
 //                 your in-store receipts from Albertsons-family sites (120 days)
 //   ibottaOffers: { <ibotta retailer id>: { at, offers: [...] } }
 //   rebates:      { at, usual: [...], receipts: [...] } what the popup shows
@@ -185,8 +185,12 @@ async function syncPurchases(checkedInOrder, stopped) {
   if (data.error) return { ...data, site };
 
   const cutoff = Date.now() - (PURCHASE_DAYS + 30) * DAY;
+  const cached = Object.values(purchases.receipts);
+  if (!data.receipts?.length && cached.every(r => Date.parse(r.at) >= cutoff)) {
+    return { receipts: cached, added: 0, site };
+  }
   const receipts = Object.fromEntries(
-    [...Object.values(purchases.receipts), ...(data.receipts || [])]
+    [...cached, ...(data.receipts || [])]
       .filter((r) => Date.parse(r.at) >= cutoff)
       .map((r) => [r.id, r]),
   );

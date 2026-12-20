@@ -41,13 +41,27 @@ export function saveSettings(current, patch) {
   return settings;
 }
 
-// Calls `load(data)` with these storage keys now and again whenever one of
-// them changes. Other keys (receipts, offer lists) are big and change during
-// runs, so they don't cause a reload.
+// Read each watcher's keys once. Storage events already contain the new
+// values. Keep changes that arrive during the initial asynchronous read.
 export function watchStorage(keys, load) {
-  const refresh = () => chrome.storage.local.get(keys).then(load);
+  const values = {};
+  let ready = false;
+  const publish = changed => {
+    const snapshot = { ...values };
+    // A single-key watcher (receipt history) never needs the previous value.
+    if (keys.length === 1) delete values[keys[0]];
+    return load(snapshot, changed);
+  };
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && keys.some((k) => k in changes)) refresh();
+    if (area !== "local") return;
+    const changed = keys.filter(key => key in changes);
+    if (!changed.length) return;
+    for (const key of changed) values[key] = changes[key].newValue;
+    if (ready) publish(changed);
   });
-  return refresh();
+  return chrome.storage.local.get(keys).then(initial => {
+    for (const key of keys) if (!(key in values)) values[key] = initial[key];
+    ready = true;
+    return publish(keys);
+  });
 }

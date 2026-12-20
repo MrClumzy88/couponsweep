@@ -13,12 +13,28 @@ offers = [
     {"id": "saved", "savings": 15, "addedToCard": True},
 ]
 clips = []
+albertsons_clips = []
+galleries = []
 
 
 def route_request(route):
     request = route.request
     if request.url.startswith("chrome-extension://"):
         return route.continue_()
+    if request.url == "https://www.albertsons.com/loyalty/coupons-deals":
+        return route.fulfill(content_type="text/html", body="""<body>Coupons
+          <script>window.AB = {userInfo:{SWY_SHOP_TOKEN:"fixture", branchId:1}}</script>""")
+    if "/j4u/api/ecomgallery?" in request.url:
+        galleries.append(request.url)
+        rows = [{"offerId": idx, "title": f"Save ${idx}",
+                 "status": "C" if str(idx) in albertsons_clips or idx == 4 else "U"}
+                for idx in [1, 2, 2, 3, 4]]
+        return route.fulfill(json={"offers": rows})
+    if "/j4u/api/offers/clip?" in request.url:
+        items = request.post_data_json["items"]
+        assert [i["clipType"] for i in items] == ["C", "L"]
+        albertsons_clips.append(items[0]["itemId"])
+        return route.fulfill(json={"items": [{"status": 1}]})
     if request.url == "https://www.walgreens.com/offers/offers.jsp":
         return route.fulfill(content_type="text/html", body="""<body>
           <div>$2 off when you spend $30 <button id="clip1" aria-label="Clip coupon">Clip</button></div>
@@ -108,6 +124,27 @@ with sync_playwright() as pw, TemporaryDirectory() as profile:
         assert "$2" in popup.locator("#price-rows").inner_text()
         popup.locator("#price-search").fill("soap")
         assert "No products" in popup.locator("#price-rows").inner_text()
+        albertsons = context.new_page()
+        albertsons.goto("https://www.albertsons.com/loyalty/coupons-deals")
+        popup.evaluate("""async () => {
+          const {settings} = await chrome.storage.local.get('settings');
+          settings.enabled = {albertsons:true};
+          await chrome.storage.local.set({settings});
+        }""")
+        popup.goto(base + "/popup.html")
+        popup.locator("#run-all").click()
+        status = popup.locator("#stores .result")
+        status.filter(has_text="Clipping").wait_for(timeout=8000)
+        popup.evaluate("""() => {
+          window.moves = 0;
+          new MutationObserver(() => window.moves++).observe(document.getElementById('stores'), {childList:true});
+        }""")
+        status.filter(has_text="2 clipped").wait_for(timeout=8000)
+        assert popup.evaluate("window.moves") == 0
+        status.filter(has_text="Clipped 3 of 3").wait_for(timeout=8000)
+        popup.locator("#run-all").click()
+        status.filter(has_text="All 4 offers were already clipped").wait_for(timeout=8000)
+        assert len(galleries) == 2 and albertsons_clips == ["3", "2", "1"]
         # Use the real page-driving lane and worker with synthetic pharmacy pages.
         wg = context.new_page()
         wg.goto("https://www.walgreens.com/offers/offers.jsp")

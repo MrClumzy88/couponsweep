@@ -290,7 +290,23 @@ async function checkForUpdate() {
 }
 checkForUpdate();
 
-watchStorage(["settings", "results", "live", "history", "rebates", "rebateDone"], (data) => {
+// Between the start and end of a run only the counter changes. Leave the
+// store order, focus, monthly total and rebate summary alone during clips.
+let previousLive = {};
+watchStorage(["settings", "results", "live", "history", "rebates", "rebateDone"], (data, changed) => {
+  const now = liveMap(data.live);
+  const ids = Object.keys(now);
+  const last = previousLive;
+  previousLive = now;
+  if (changed.length === 1 && changed[0] === "live" &&
+      ids.length === Object.keys(last).length && ids.every(id => id in last)) {
+    for (const id of ids) {
+      if (now[id] === last[id]) continue;
+      if (rows[id]) rows[id].result.textContent = now[id];
+      if (id === "ibotta") document.getElementById("rebates-summary").textContent = now[id];
+    }
+    return;
+  }
   settings = data.settings || {};
   render(data);
 });

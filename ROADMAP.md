@@ -14,6 +14,7 @@ Worked on weekly. The core (clipping at every supported store) stays free.
 
 Tested locally with synthetic offers, receipts and pages. Signed-in verification remains open.
 
+- [x] Avoid repeated Albertsons clip requests for matching program and offer IDs, skip duplicate receipt reads and keep store lists stable while progress changes. Verified in offline tests.
 - [x] Resume independent stores after a failure, stop pending clicks and tab retries, distinguish partial runs and full cards, and show the number left. Each new run reads fresh eligibility, without removing coupons or forcing retries.
 - [x] Prioritize recognized whole-trip and free offers, Kroger fuel multipliers and repeat purchases on request. Keep discount order by default.
 - [x] Show single-offer comparisons, optional digital matches by available UPC, and 120-day price history. Separate clipped value and receipt markdowns.

@@ -38,7 +38,7 @@ page at run time.
   `ctx.scrollToLoad`, `ctx.cardText` and `ctx.biggestFirst` from runner.js.
 - Run `node --test scripts/behavior.mjs` on Node 22 alongside the static checks.
   Use `python scripts/smoke.py` with Playwright Chromium for a fresh offline
-  profile covering the popup, Kroger, Walgreens, CVS, Dollar General and rebates.
+  profile covering the popup, Albertsons, Kroger, Walgreens, CVS, Dollar General and rebates.
   The runner reports `partial` for failed clips and Kroger and Walgreens report `full`
   with the remaining count. The next run always checks the live list again.
 - Smart clipping (2026-12-20) uses `ctx.prioritize` to sort the entire
@@ -71,11 +71,13 @@ page at run time.
   placement `deals_offer_grid_tap`, paged with `page_token`. Save = POST
   `api.target.com/loyalty_guest_offerlists/v1/external/<offerId>?location_id=<store>`.
   PerimeterX returns HTTP 435 + CAPTCHA on bursts.
-- **Albertsons family** (`content/albertsons.js`, 15 banners): list = GET
+- **Albertsons family** (`content/albertsons.js`, 19 banners): list = GET
   `/abs/pub/web/j4u/api/ecomgallery?offerPgm=PD-CC-MF-SC&storeId=…`
   (`status` "C"/"U"); clip = POST `/abs/pub/web/j4u/api/offers/clip`. Needs the
   page's shopper token, store id and IBM client id/secret (from `window.AB`,
   `window.SWY`). Coupons page is `/loyalty/coupons-deals`. Akamai blocks bursts.
+  Group rows by (offerPgm or SC, offerId) within a single fresh gallery.
+  A confirmed clipped row takes precedence. Keep distinct programs separate.
   Points-redemption rewards aren't in the gallery feed.
 - **Kroger family** (`content/kroger.js`, 18 banners): list = GET
   `/atlas/v1/savings-coupons/v2/coupons` (72/page by `page.offset`;
@@ -138,6 +140,8 @@ page at run time.
   quantity, prices, discounts). One account covers every banner (Tom Thumb
   receipts show on albertsons.com). History goes back about a year. The
   script reuses the page's own request body; never store the token.
+  Compare receipt IDs as strings, keeping the original type for site calls.
+  A sync without additions or aged-out receipts leaves the cache alone.
   `posDateTime` is local store time written with a "Z".
 - **Background worker** (as of 2026-11-22): Chrome stops an idle MV3
   worker after ~30 s, and waiting on a page (a timer) isn't activity, so a
