@@ -37,8 +37,16 @@ page at run time.
   the `cp` line in release.yml). Page-driving adapters use
   `ctx.scrollToLoad`, `ctx.cardText` and `ctx.biggestFirst` from runner.js.
 - Run `node --test scripts/behavior.mjs` on Node 22 alongside the static checks.
-  The runner reports `partial` for failed clips and Kroger reports `full`
+  Use `python scripts/smoke.py` with Playwright Chromium for a fresh offline
+  profile covering the popup, Kroger, Walgreens, CVS, Dollar General and rebates.
+  The runner reports `partial` for failed clips and Kroger and Walgreens report `full`
   with the remaining count. The next run always checks the live list again.
+- Smart clipping (2026-12-20) uses `ctx.prioritize` to sort the entire
+  eligible list. The worker returns one validated permutation per requested
+  run. Never send saved receipts to the store page. `ctx.savedOffer` collects
+  explicit barcodes on confirmed digital offers only for opt-in comparisons.
+  Results store matches only. `receiptInsights` compares item prices and
+  sales, without attributing the difference to the extension.
 - Testing without real accounts (2026-12-06): Playwright (Python) can load the
   unpacked extension in headless Chromium (`launch_persistent_context` with
   `--load-extension`) and fake each site with `context.route`. Add
@@ -77,7 +85,7 @@ page at run time.
   (`x-laf-object`, `x-modality`, `X-Facility-Id`…) the site keeps in memory;
   `content/kroger-context.js` (document_start) records them from the site's own
   /atlas/ requests. Never copy `x-kroger-channel` (the site sets it several
-  times; merged values are rejected). Cards hold about 250 coupons (422
+  times; merged values are rejected). Capacity varies (422
   `TooManyCouponsOnCard`), so the adapter clips highest `savings` first.
 - **CVS ExtraCare** (`content/cvs.js`): the send-to-card POST carries an
   encrypted account key (`ecKey`), hashed card number, device token and GRID

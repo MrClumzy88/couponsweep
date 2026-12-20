@@ -1,6 +1,6 @@
 # Privacy policy
 
-*Last updated: November 15, 2026*
+*Last updated: December 20, 2026*
 
 CouponSweep is a browser extension that clips digital coupons on store
 websites you're already signed in to. It has no servers, no accounts, no
@@ -54,7 +54,7 @@ your computer, and nowhere else:
 - the latest release version seen on GitHub;
 - only if you use **Find my rebates** (Ibotta): your in-store receipts from
   Albertsons-family sites for the last 120 days or so (date, store, items and
-  prices; no card numbers), the Ibotta offers for your stores, and which of
+  regular and reduced prices where available; no card numbers), the Ibotta offers for your stores, and which of
   them match. CouponSweep reads your receipts from the store's own purchases
   page, using the sign-in that page already has, and keeps that sign-in only
   in the page's memory. Receipts are never sent to Ibotta, Checkout 51 or
