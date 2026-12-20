@@ -46,7 +46,8 @@
   async function getJson(url, ctx) {
     const r = await fetch(url, { credentials: "include" });
     const text = await r.text();
-    if (r.status === 429 || r.status === 435 || /px-captcha/.test(text)) {
+    if (r.status === 429) throw ctx.fail("blocked", "Target asked to slow down. Try later.");
+    if (r.status === 435 || /px-captcha/.test(text)) {
       throw ctx.fail("blocked", "Target wants a quick human check. Reload the deals page, complete it if asked, then run again.");
     }
     if (!r.ok) throw ctx.fail("error", `Target's offer list failed (HTTP ${r.status}).`);
@@ -76,19 +77,22 @@
       const listUrl = `${cfg.redskyBase}/redsky_aggregations/v1/web/get_circle_noncircle_recommended_promotions_v1?${params}`;
 
       const offers = new Map();
+      const seenPages = new Set();
       let token = null;
       for (let page = 0; page < 40; page++) {
         ctx.checkStop();
         const json = await getJson(listUrl + (token ? `&page_token=${encodeURIComponent(token)}` : ""), ctx);
         const deals = json?.data?.recommended_deals;
-        let fresh = 0;
         for (const d of deals?.deals || []) {
           const o = d.circle_offer;
-          if (o?.id && !offers.has(o.id)) { offers.set(o.id, o); fresh++; }
+          if (o?.id && !offers.has(o.id)) offers.set(o.id, o);
         }
         ctx.status(`Loading offers… ${offers.size} so far`);
         token = deals?.pagination?.next_token;
-        if (!token || !fresh) break;
+        // Some pages contain only automatic deals or repeats. Continue
+        // when the site supplies a new cursor, stopping on a cycle.
+        if (!token || seenPages.has(token)) break;
+        seenPages.add(token);
         await ctx.sleep(ctx.between(1200, 2200));
       }
 

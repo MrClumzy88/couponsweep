@@ -33,15 +33,25 @@
       ctx.found(todo.length + already, already);
       if (!todo.length && !already) ctx.summary = "All coupons on this page were already clipped.";
 
+      const checkLimits = () => {
+        const text = document.body.innerText;
+        if (/verify (?:that )?you are human|access denied|too many requests/i.test(text)) {
+          throw ctx.fail("blocked", "Walgreens requested a check. Try again later.");
+        }
+        if (/(?:reached|exceeded|already clipped).{0,45}(?:coupon limit|clipping limit|maximum number of coupons)|cannot clip any more coupons/i.test(text)) {
+          throw ctx.fail("full", "Your Walgreens card is full.");
+        }
+      };
       let failStreak = 0;
       for (const b of todo) {
         const text = ctx.cardText(b);
         const value = ctx.dollarsOff(text); // Read before the button goes.
         const ok = await ctx.clip(async () => {
+          checkLimits();
           if (!b.isConnected) return false;
           b.scrollIntoView({ block: "center" });
           b.click();
-          return ctx.waitFor(() => clipped(b), 6000);
+          return ctx.waitFor(() => { checkLimits(); return clipped(b); }, 6000);
         }, [700, 1400], value);
         if (ok) ctx.rememberExpiry(text, value);
         failStreak = ok ? 0 : failStreak + 1;

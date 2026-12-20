@@ -19,6 +19,21 @@ def route_request(route):
     request = route.request
     if request.url.startswith("chrome-extension://"):
         return route.continue_()
+    if request.url == "https://www.walgreens.com/offers/offers.jsp":
+        return route.fulfill(content_type="text/html", body="""<body>
+          <div>$2 off when you spend $30 <button id="clip1" aria-label="Clip coupon">Clip</button></div>
+          <div>$5 off one item <button id="clip2" aria-label="Clip coupon">Clip</button></div>
+          <div>$1 off <button id="clip3" aria-label="Clip coupon">Clip</button></div>
+          <script>window.order = [];
+          document.querySelectorAll('button').forEach(b => b.onclick = () => {
+            order.push(b.id);
+            if (order.length === 1) b.remove();
+            else document.body.append("You reached the maximum number of coupons.");
+          });</script>""")
+    if request.url == "https://www.cvs.com/extracare/home":
+        date = (datetime.now() + timedelta(days=1)).strftime("%m/%d/%Y")
+        return route.fulfill(content_type="text/html", body=f"""<body>
+          <div class="coupon-container-new-ui">$3 ExtraBucks Exp. {date} On card</div>""")
     if request.url == "https://www.dollargeneral.com/deals/coupons":
         return route.fulfill(content_type="text/html", body="""<body><main></main><script>
           window.clicks = [];
@@ -90,6 +105,23 @@ with sync_playwright() as pw, TemporaryDirectory() as profile:
         assert "$2" in popup.locator("#price-rows").inner_text()
         popup.locator("#price-search").fill("soap")
         assert "No products" in popup.locator("#price-rows").inner_text()
+        # Use the real page-driving lane and worker with synthetic pharmacy pages.
+        wg = context.new_page()
+        wg.goto("https://www.walgreens.com/offers/offers.jsp")
+        cvs = context.new_page()
+        cvs.goto("https://www.cvs.com/extracare/home")
+        popup.evaluate("""async () => {
+          const {settings} = await chrome.storage.local.get('settings');
+          settings.enabled = {cvs:true, walgreens:true};
+          await chrome.storage.local.set({settings});
+        }""")
+        popup.goto(base + "/popup.html")
+        popup.locator("#run-all").click()
+        popup.locator(".result.full").wait_for(timeout=25000)
+        popup.locator("#expiring a").wait_for(timeout=20000)
+        assert "ExtraBucks" in popup.locator("#expiring").inner_text()
+        assert wg.evaluate("window.order") == ["clip2", "clip1"]
+        assert "2 still unclipped" in popup.locator(".result.full").inner_text()
         # Development adapter has no manifest permissions. Inject only into
         # this local fixture after verifying the route handler served it.
         dg = context.new_page()

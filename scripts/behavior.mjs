@@ -16,7 +16,7 @@ async function simulate({ adapter, opts = {}, stop = false, fetch }) {
   const window = new EventTarget();
   window.__gbcKrogerCtx = { "x-laf-object": "test" };
   const context = vm.createContext({
-    window, document: { body: node(), documentElement: node(), createElement: node, getElementById: () => null },
+    window, document: { cookie: "fiatsCookie=DSI_1; visitorId=fixture", body: node(), documentElement: node(), createElement: node, getElementById: () => null },
     CustomEvent, MutationObserver: class { observe() {} }, setTimeout() {},
     location: { hostname: "www.kroger.com", pathname: "/" }, fetch, console, Headers, URLSearchParams,
   });
@@ -142,6 +142,40 @@ test("digital comparisons expire, discard unrelated barcodes and never imply red
     { amount: 4, upcs: ["23456789"] },
   ], items, now);
   assert.deepEqual(matches, [{ amount: 2, upc: "12345678", until: now + 864e5 }]);
+});
+
+test("Target reaches later coupons after an empty grid page and stops on a rate limit", async () => {
+  let pages = 0, saves = 0;
+  const r = await simulate({ adapter: "target", fetch: async (_, init) => {
+    if (init.method === "POST") {
+      saves++;
+      return new Response(null, { status: 429 });
+    }
+    pages++;
+    const deals = pages === 1 ? [{}] : [1, 2, 3].map(id => ({ circle_offer: {
+      id, offer_status: "active", auto_applied: id === 3,
+    } }));
+    return Response.json({ data: { recommended_deals: { deals, pagination: { next_token: "same" } } } });
+  } });
+  assert.equal(pages, 2);
+  assert.equal(saves, 1);
+  assert.equal(r.status, "blocked");
+  assert.equal(r.already, 1);
+});
+
+test("cancelled tab startup cannot reload or send a late run", async () => {
+  let active = true, attempts = 0, reloads = 0;
+  const sandbox = vm.createContext({
+    chrome: { tabs: {
+      sendMessage: async () => { attempts++; active = false; return { ready: false }; },
+      reload: async () => { reloads++; },
+    } },
+    active: () => active, wait: async () => {}, waitForLoad: async () => {},
+  });
+  const code = source("background.js").match(/async function askTab[\s\S]*?\n\}/)[0];
+  assert.equal(await vm.runInContext(code + "\naskTab(1, {}, 0, active)", sandbox), false);
+  assert.equal(attempts, 1);
+  assert.equal(reloads, 0);
 });
 
 test("one stopped or broken store leaves other stores and summary intact", async () => {

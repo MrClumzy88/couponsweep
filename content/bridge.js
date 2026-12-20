@@ -32,7 +32,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 function syncAck(settings) {
   if (settings?.acknowledged) document.documentElement.dataset.gbcAck = "1";
   else delete document.documentElement.dataset.gbcAck;
-  const risk = Object.keys(settings?.riskAccepted || {}).join(",");
+  const risk = Object.keys(settings?.riskAccepted || {}).filter(id => settings.riskAccepted[id]).join(",");
   if (risk) document.documentElement.dataset.gbcRisk = risk;
   else delete document.documentElement.dataset.gbcRisk;
 }

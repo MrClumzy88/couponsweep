@@ -36,7 +36,8 @@ async function getSettings() {
   const { settings } = await chrome.storage.local.get("settings");
   return {
     enabled: Object.fromEntries(STORES.map((s) => [s.id, settings?.enabled?.[s.id] ?? false])),
-    daily: settings?.daily ?? false,
+    acknowledged: !!settings?.acknowledged,
+    daily: !!settings?.acknowledged && !!settings?.daily,
     dailyHour: Number.isInteger(settings?.dailyHour) ? settings.dailyHour : null,
     notify: settings?.notify ?? true,
     priorities: settings?.priorities || {},
@@ -123,11 +124,13 @@ function waitForLoad(tabId, timeoutMs = 30000) {
 // { ready: true } (they load at document_idle), up to 20 tries. A tab left
 // from before the extension was reloaded or updated still runs the old
 // scripts and never answers, so it's reloaded once after try `reloadAt`.
-async function askTab(tabId, msg, reloadAt) {
+async function askTab(tabId, msg, reloadAt, active) {
   for (let i = 0; i < 20; i++) {
+    if (!active()) return false;
     try {
       if ((await chrome.tabs.sendMessage(tabId, msg))?.ready) return true;
     } catch {}
+    if (!active()) return false;
     if (i === reloadAt) {
       await chrome.tabs.reload(tabId).catch(() => {});
       await waitForLoad(tabId);
@@ -152,7 +155,7 @@ const ibottaRetailerId = (storeId) => ibottaStoreUrl(storeId)?.match(/\/(\d+)$/)
 
 // Opens the purchases page on an Albertsons-family site (one account covers
 // every banner) and reads any receipts not already saved.
-async function syncPurchases(checkedInOrder) {
+async function syncPurchases(checkedInOrder, stopped) {
   const site = ALBERTSONS.find((s) => checkedInOrder.includes(s.id)) || ALBERTSONS[0];
   const url = `https://${site.host}/order-account/orders`;
   const { purchases = { receipts: {} } } = await chrome.storage.local.get("purchases");
@@ -161,6 +164,7 @@ async function syncPurchases(checkedInOrder) {
   await setLive("ibotta", `Reading your ${site.name} receipts…`);
   await waitForLoad(tab.id);
   const data = await new Promise((resolve) => {
+    if (stopped()) return resolve({ error: "stopped", message: "Stopped." });
     // Give up after 3 minutes without word from the page (each receipt read
     // resets it), instead of sitting on "Reading…" for 10 minutes.
     let timer;
@@ -172,7 +176,8 @@ async function syncPurchases(checkedInOrder) {
     touch();
     pendingPurchases.set(tab.id, { storeId: "ibotta", touch, resolve: settle });
     // Only a tab that was already open can have the old scripts.
-    askTab(tab.id, { type: "gbc-sync-purchases", known: Object.keys(purchases.receipts), days: PURCHASE_DAYS }, existing ? 2 : null)
+    askTab(tab.id, { type: "gbc-sync-purchases", known: Object.keys(purchases.receipts), days: PURCHASE_DAYS }, existing ? 2 : null,
+      () => !stopped() && pendingPurchases.get(tab.id)?.resolve === settle)
       .then((ok) => { if (!ok) settle({ error: "error", message: `${site.name}'s purchases page didn't load.` }); });
   });
   pendingPurchases.delete(tab.id);
@@ -291,7 +296,7 @@ async function runIbotta(store, auto, foreground, runState) {
   // 1. Receipts, Checkout 51 offers, and coupons.com offers (fetched in parallel).
   const c51Task = fetchC51Offers().then((raw) => raw.flatMap(toMatcherOffers));
   const ccTask = couponsComOffers();
-  const sync = await syncPurchases(checkedInOrder);
+  const sync = await syncPurchases(checkedInOrder, stopped);
   if (sync.error || stopped()) {
     c51Task.catch(() => {});
     ccTask.catch(() => {});
@@ -369,7 +374,8 @@ async function runIbotta(store, auto, foreground, runState) {
     const r = await ibottaPage(rid, { mode: "add", ids: [...ids] });
     sum.clipped += r.clipped || 0;
     sum.failed += r.failed || 0;
-    if (r.status !== "ok") { sum.status = r.status; sum.message = r.message; break; }
+    if (r.status === "partial") sum.status = "partial";
+    else if (r.status !== "ok") { sum.status = r.status; sum.message = r.message; break; }
   }
 
   await chrome.storage.local.set({ rebates: { ...base, usual, receipts: toScan, stacks: stacksFor(usual) } });
@@ -381,6 +387,7 @@ async function runIbotta(store, auto, foreground, runState) {
     (scans ? `; ${plural(scans, "receipt")} to scan in Ibotta` : "") +
     ((c51.receipts || []).length ? `; ${c51.receipts.length} for Checkout 51` : "") +
     `; ${fetchReceipts.length} to scan in Fetch.`;
+  if (sum.status === "partial") sum.message += " " + sum.failed + " failed to add.";
   await record(store.id, sum);
   return sum;
 }
@@ -429,12 +436,20 @@ async function runStore(store, auto, foreground, save = true, opts = {}, runStat
     ? (await getSettings()).priorities : {};
   const compare = !!priorities.compare && ["albertsons", "kroger", "target", "heb"].includes(store.adapter);
   const smart = !!(priorities.basket || priorities.usual || (priorities.fuel && store.adapter === "kroger"));
-  if (isStopped(runState, store.id)) return end(stoppedResult());
+  if (isStopped(runState, store.id)) {
+    if (!existing) chrome.tabs.remove(tab.id).catch(() => {});
+    return end(stoppedResult());
+  }
   const result = await new Promise((resolve) => {
-    const timer = setTimeout(() => resolve({ status: "error", message: "Timed out." }), RUN_TIMEOUT_MS);
+    const timer = setTimeout(() => {
+      chrome.tabs.sendMessage(tab.id, { type: "gbc-stop" }).catch(() => {});
+      resolve({ status: "error", message: "Timed out." });
+    }, RUN_TIMEOUT_MS);
     const settle = (r) => { clearTimeout(timer); resolve(r); };
     pending.set(tab.id, { storeId: store.id, resolve: settle, priorities: smart ? priorities : null });
-    askTab(tab.id, { type: "gbc-run", auto, opts: { ...opts, smart, compare } }, 4).then((ok) => {
+    askTab(tab.id, { type: "gbc-run", auto, opts: { ...opts, smart, compare } }, 4,
+      () => !isStopped(runState, store.id) && pending.get(tab.id)?.resolve === settle).then((ok) => {
+      if (!ok && isStopped(runState, store.id)) return settle(stoppedResult());
       if (!ok) settle({ status: "error", message: "The page didn't load the clipper. Reload it and try again." });
     });
   });
@@ -642,7 +657,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   } else if (msg.type === "run") {
     // One store, a list of stores (the popup's "try again"), or every checked store.
     const ids = Array.isArray(msg.stores) ? msg.stores.filter((id) => typeof id === "string") : msg.store ? [msg.store] : null;
-    getSettings().then(({ checkedInOrder }) => enqueue(ids || checkedInOrder, false));
+    getSettings().then(({ checkedInOrder, acknowledged }) => {
+      if (acknowledged) enqueue(ids || checkedInOrder, false);
+    });
     sendResponse({ ok: true });
   } else if (msg.type === "stop") {
     stopRuns(msg.store || null);

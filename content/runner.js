@@ -165,6 +165,9 @@
   async function run({ auto, opts = {} }) {
     if (running || !adapter) return;
     running = true;
+    // A previous run can still have a fade timer or a Close button.
+    panel?.remove();
+    panel = null;
     stopRequested = false;
     document.getElementById("gbc-fab")?.remove();
 
