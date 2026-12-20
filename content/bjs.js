@@ -24,7 +24,7 @@
 
       await ctx.scrollToLoad(() => clipButtons().length, { label: "to clip so far" });
 
-      const todo = ctx.biggestFirst(clipButtons(), (b) => ctx.dollarsOff(ctx.cardText(b)));
+      const todo = await ctx.prioritize(clipButtons(), (b) => ctx.dollarsOff(ctx.cardText(b)), ctx.cardText);
       const totalBtns = document.querySelectorAll('button[data-testid="coupon-btn"]').length;
       const already = Math.max(0, totalBtns - todo.length);
       ctx.found(Math.max(totalBtns, todo.length), already);

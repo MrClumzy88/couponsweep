@@ -254,6 +254,40 @@ export function usualItems(receipts, { since = 120, minTimes = 2, recentDays = 1
 
 const live = (o, at = Date.now()) => !o.expiration || Date.parse(o.expiration) > at;
 
+// Rank only. A text overlap may move a coupon up, never prove eligibility.
+// Use distinct trips, not two identical receipt lines from a single trip.
+export function priorityOrder(labels, prefs, receipts, kroger, now = Date.now()) {
+  const seen = new Map();
+  const repeat = new Map();
+  if (prefs.usual) for (const receipt of receipts) {
+    const age = now - Date.parse(receipt.at);
+    if (!(age >= 0 && age <= 120 * 864e5)) continue;
+    for (const item of receipt.items || []) {
+      const tokens = [...new Set(words(item.name).filter(w => w.length >= 3))].slice(0, 6);
+      if (tokens.length < 2 || /item name not found/i.test(item.name)) continue;
+      const key = item.upc || tokens.join(" ");
+      if (seen.has(key) && seen.get(key) !== receipt.id) repeat.set(key, tokens);
+      seen.set(key, receipt.id);
+    }
+  }
+  const products = [...repeat.values()];
+  const tier = text => {
+    if (prefs.fuel && kroger && /\b(?:[2-9]\s*[x×]|double|triple|quadruple)\s+(?:the\s+)?fuel\s+points?\b/i.test(text)) return 2;
+    if (prefs.basket && (/\b(?:entire|total|whole|your next|your grocery|your|grocery)\s+(?:basket|purchase|order|trip|shopping trip|grocery purchase)\b/i.test(text)
+      || /^\s*(?:save\s+)?\$\d+(?:\.\d{1,2})?\s+off\s+(?:a\s+|your\s+)?\$\d+(?:\.\d{1,2})?\+?\s*(?:purchase|order|trip|basket|$)/i.test(text)
+      || /\b(?:get|receive)\s+(?:a|one|1)\s+free\b/i.test(text) && !/\bbuy\b/i.test(text)
+      || /^free\s+(?!shipping|delivery|when|with)/i.test(text))) return 2;
+    if (products.length) {
+      const terms = new Set(words(text));
+      if (products.some(p => terms.has(p[0]) && p.slice(1).some(t => terms.has(t)))) return 1;
+    }
+    return 0;
+  };
+  // Input already sorted by face value. Stable sort breaks ties in that order.
+  return labels.map((label, i) => ({ i, tier: tier(label) }))
+    .sort((a, b) => b.tier - a.tier).map(x => x.i);
+}
+
 // Offers worth adding before you shop, for the things you usually buy.
 export function matchUsual(items, offers) {
   const out = [];

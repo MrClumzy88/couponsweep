@@ -1,6 +1,7 @@
 // Exercise the real page runner and worker with no site access or browser profile.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { priorityOrder } from "../matcher.js";
 import vm from "node:vm";
 import { test } from "node:test";
 
@@ -22,6 +23,7 @@ async function simulate({ adapter, opts = {}, stop = false, fetch }) {
   if (typeof adapter === "string") vm.runInContext(source("content/" + adapter + ".js"), context);
   else window.__gbc.register({ id: "test", isCouponPage: () => false, run: adapter });
   const send = (type, data) => window.dispatchEvent(new CustomEvent("gbc:" + type, { detail: JSON.stringify(data) }));
+  if (opts.rank) window.addEventListener("gbc:rank", e => send("order", opts.rank(JSON.parse(e.detail))));
   window.addEventListener("gbc:sleep", e => stop ? send("stop") : send("wake", JSON.parse(e.detail).id));
   return new Promise(resolve => {
     window.addEventListener("gbc:done", e => resolve(JSON.parse(e.detail)));
@@ -71,6 +73,24 @@ test("Kroger capacity, rate limit and next scheduled pass", async () => {
   assert.equal(blocked.r.status, "blocked");
   assert.deepEqual(blocked.ids, ["2"]);
   assert.deepEqual((await kroger(coupons)).ids, ["2", "1"]);
+});
+
+test("only repeat trips raise product priority, and no coupon is excluded", async () => {
+  const now = Date.now();
+  const items = [{ name: "Acme Oat Milk" }, { name: "Acme Oat Milk" }];
+  const trip = { id: "first", at: new Date(now).toISOString(), items };
+  const old = { ...trip, id: "old", at: new Date(now - 130 * 864e5).toISOString() };
+  const recent = { ...trip, id: "second" };
+  const labels = ["Shampoo", "Acme Milk", "4x Fuel Points", "$5 off a $50 purchase", "Free apples"];
+  const prefs = { fuel: true, basket: true, usual: true };
+  assert.deepEqual(priorityOrder(labels, prefs, [trip, old], true), [2, 3, 4, 0, 1]);
+  assert.deepEqual(priorityOrder(labels, prefs, [trip, recent], false), [3, 4, 1, 0, 2]);
+  const coupons = labels.map((description, i) => ({ id: i, description, savings: [10, 2, 0, 5, 0][i] }));
+  const rank = texts => priorityOrder(texts, prefs, [trip, recent], true);
+  assert.deepEqual((await kroger(coupons, { smart: true, rank })).ids, ["3", "2", "4", "1", "0"]);
+  for (const opts of [{}, { smart: true }, { smart: true, rank: () => [0, 0, 0, 0, 0] }]) {
+    assert.deepEqual((await kroger(coupons, opts)).ids, ["0", "3", "1", "2", "4"]);
+  }
 });
 
 test("one stopped or broken store leaves other stores and summary intact", async () => {

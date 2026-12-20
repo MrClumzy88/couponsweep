@@ -20,7 +20,7 @@
 
 import { STORES, storeById, runnable, sortStores } from "./stores.js";
 import { ibottaStoreUrl } from "./rebates.js";
-import { usualItems, matchUsual, matchReceipts, matchC51, matchCouponsCom, buildStacks, fetchList } from "./matcher.js";
+import { priorityOrder, usualItems, matchUsual, matchReceipts, matchC51, matchCouponsCom, buildStacks, fetchList } from "./matcher.js";
 import { fetchC51Offers, toMatcherOffers, c51Week } from "./checkout51.js";
 import { DAY, wait, money, plural, liveMap } from "./util.js";
 
@@ -39,6 +39,7 @@ async function getSettings() {
     daily: settings?.daily ?? false,
     dailyHour: Number.isInteger(settings?.dailyHour) ? settings.dailyHour : null,
     notify: settings?.notify ?? true,
+    priorities: settings?.priorities || {},
     riskAccepted: settings?.riskAccepted || {},
     // Checked stores in the order the popup shows them.
     checkedInOrder: sortStores(STORES, settings).filter((s) => !s.rebate).map((s) => s.id).filter((id) => settings?.enabled?.[id]),
@@ -414,11 +415,15 @@ async function runStore(store, auto, foreground, save = true, opts = {}, runStat
     return end({ status: "login", message: `Sign in to ${store.name.replace(/ \(.*\)$/, "")} (and finish any check it asks for), then run again.` });
   }
 
+  const priorities = ["kroger", "albertsons", "target", "heb", "walgreens", "bjs"].includes(store.adapter)
+    ? (await getSettings()).priorities : {};
+  const smart = !!(priorities.basket || priorities.usual || (priorities.fuel && store.adapter === "kroger"));
+  if (isStopped(runState, store.id)) return end(stoppedResult());
   const result = await new Promise((resolve) => {
     const timer = setTimeout(() => resolve({ status: "error", message: "Timed out." }), RUN_TIMEOUT_MS);
     const settle = (r) => { clearTimeout(timer); resolve(r); };
-    pending.set(tab.id, { storeId: store.id, resolve: settle });
-    askTab(tab.id, { type: "gbc-run", auto, opts }, 4).then((ok) => {
+    pending.set(tab.id, { storeId: store.id, resolve: settle, priorities: smart ? priorities : null });
+    askTab(tab.id, { type: "gbc-run", auto, opts: { ...opts, smart } }, 4).then((ok) => {
       if (!ok) settle({ status: "error", message: "The page didn't load the clipper. Reload it and try again." });
     });
   });
@@ -567,6 +572,20 @@ async function syncAlarm() {
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  // At most one ranking per active extension-initiated store run. Never
+  // put receipt contents, preferences or purchase counts into page events.
+  if (msg.type === "priority-order") {
+    const entry = pending.get(sender.tab?.id);
+    const prefs = entry?.priorities;
+    if (!prefs || sender.frameId !== 0 || !Array.isArray(msg.labels) || msg.labels.length > 6000) return;
+    entry.priorities = null;
+    const load = prefs.usual ? chrome.storage.local.get("purchases") : Promise.resolve({});
+    load.then(({ purchases }) => {
+      const labels = msg.labels.map(s => typeof s === "string" ? s.slice(0, 400) : "");
+      sendResponse(priorityOrder(labels, prefs, Object.values(purchases?.receipts || {}), storeById(entry.storeId)?.adapter === "kroger"));
+    }).catch(() => sendResponse(null));
+    return true;
+  }
   if (msg.type === "sleep") {
     setTimeout(() => sendResponse(true), Math.min(Number(msg.ms) || 0, 60000));
     return true;

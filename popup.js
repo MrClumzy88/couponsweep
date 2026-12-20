@@ -22,6 +22,10 @@ for (let h = 0; h < 24; h++) {
   const label = new Date(2000, 0, 1, h).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   dailyHour.append(new Option(label, String(h)));
 }
+const priorities = ["basket", "fuel", "usual"].map(id => document.getElementById(id));
+for (const box of priorities) {
+  box.addEventListener("change", () => save({ priorities: { ...settings.priorities, [box.id]: box.checked } }));
+}
 const notify = document.getElementById("notify");
 const month = document.getElementById("month");
 const notice = document.getElementById("notice");
@@ -79,6 +83,7 @@ function render({ results = {}, live: running, history, rebates, rebateDone }) {
   }
   empty.hidden = count > 0;
   if (!count) moreBox.open = true;
+  for (const box of priorities) box.checked = !!settings.priorities?.[box.id];
   daily.checked = settings.daily ?? false;
   daily.disabled = !settings.acknowledged;
   notify.checked = settings.notify ?? true;

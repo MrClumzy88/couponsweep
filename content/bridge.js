@@ -54,6 +54,14 @@ forward("gbc:offers"); // Ibotta offer list, for the rebate matcher.
 forward("gbc:purchases"); // Receipts, for the rebate matcher.
 forward("gbc:purchases-progress");
 
+window.addEventListener("gbc:rank", e => {
+  let labels;
+  try { labels = JSON.parse(e.detail); } catch { return; }
+  chrome.runtime.sendMessage({ type: "priority-order", labels })
+    .catch(() => null)
+    .then(order => window.dispatchEvent(new CustomEvent("gbc:order", { detail: JSON.stringify(order ?? null) })));
+});
+
 // Pauses between clips are timed by the service worker, which Chrome doesn't
 // throttle the way it throttles timers in background tabs.
 window.addEventListener("gbc:sleep", (e) => {

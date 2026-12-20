@@ -93,7 +93,7 @@
       }
 
       const all = [...offers.values()].filter((o) => o.offer_status === "active");
-      const todo = ctx.biggestFirst(all.filter((o) => !o.added && !o.auto_applied), ctx.dollarsOff);
+      const todo = await ctx.prioritize(all.filter((o) => !o.added && !o.auto_applied), ctx.dollarsOff);
       ctx.found(all.length, all.length - todo.length);
 
       let failStreak = 0;

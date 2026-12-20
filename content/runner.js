@@ -225,6 +225,34 @@
         return [...list].sort((a, b) => v.get(b) - v.get(a));
       },
 
+      async prioritize(list, value, describe = x => x) {
+        const sorted = ctx.biggestFirst(list, value);
+        if (!opts.smart || sorted.length < 2) return sorted;
+        // Optional ranking must never drop, duplicate or stall clips.
+        let receive;
+        try {
+          const labels = sorted.map(x => {
+            const o = describe(x);
+            if (typeof o === "string") return o.slice(0, 400);
+            return Object.entries(o).filter(([key, v]) => typeof v === "string" &&
+              /title|summary|description|headline|productname|brand|^name$|^details$|^offerText$/i.test(key))
+              .map(([, v]) => v).join(" ").trim().slice(0, 400);
+          });
+          const reply = new Promise(resolve => {
+            receive = e => {
+              try { resolve(JSON.parse(e.detail)); } catch { resolve(null); }
+            };
+            window.addEventListener("gbc:order", receive);
+          });
+          emit("gbc:rank", labels);
+          const order = await Promise.race([reply, sleep(1500)]);
+          if (Array.isArray(order) && order.length === sorted.length && new Set(order).size === sorted.length &&
+            order.every(i => Number.isInteger(i) && i >= 0 && i < sorted.length)) return order.map(i => sorted[i]);
+        } catch { /* keep discount order */ }
+        finally { if (receive) window.removeEventListener("gbc:order", receive); }
+        return sorted;
+      },
+
       // ── For adapters that drive the page ──
       // Pages that load more coupons as you scroll: scrolls to the bottom
       // until three rounds in a row bring in nothing new, then back to the

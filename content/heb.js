@@ -68,7 +68,7 @@
       if (!signedIn) throw ctx.fail("login", "Sign in to heb.com first, then run again.");
 
       const all = [...coupons.values()];
-      const todo = ctx.biggestFirst(all.filter((c) => c.clippedStatus !== "CLIPPED"), ctx.dollarsOff);
+      const todo = await ctx.prioritize(all.filter((c) => c.clippedStatus !== "CLIPPED"), ctx.dollarsOff);
       ctx.found(all.length, all.length - todo.length);
 
       // Meal-deal style coupons belong to a group that's clipped as one.
