@@ -33,6 +33,8 @@ and sends nothing anywhere except to the store itself.
 
 **Receipt prices.** On the rebates page, *Your receipt prices* compares repeat purchases by barcode over 120 days. New Albertsons-family receipts include regular prices when available. The monthly difference includes store sales and other markdowns, so it cannot identify savings attributable to CouponSweep. The comparison table lists the best single offer per product because redemption terms may conflict.
 
+**In development.** Dollar General has an offline-tested digital coupon adapter. It stays disabled pending signed-in verification and requests no site permissions.
+
 ## Supported stores
 
 | Store | Status | How it clips |

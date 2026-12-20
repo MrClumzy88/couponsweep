@@ -49,6 +49,13 @@ page at run time.
 
 ## Store notes (as of 2026-10-31)
 
+- **Dollar General (development only, 2026-12-20)**: public /deals/coupons
+  clientlib-base (CouponTileV1/V2) uses data-offer-id and the same "Clip this
+  deal" aria-label across deal types. Only touch tiles labeled Digital Coupon.
+  Test with `python scripts/smoke.py` (Playwright with Chromium, offline).
+  Excluded from manifest until verified on a signed-in page. Check signed-in
+  navigation text, clipping confirmation and any load-more controls. Then add
+  manifest entries, update stores.js, README and rebuild help.
 - **H-E-B**: list = `/_next/data/<buildId>/en/digital-coupon/coupon-selection/all-coupons.json`
   (cursor pages; `clippedStatus` only when signed in). Clip = plain GraphQL
   `mutation CouponClip { clip(id) }` / `clipGroup(id)` on `/graphql`.

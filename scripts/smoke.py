@@ -19,6 +19,23 @@ def route_request(route):
     request = route.request
     if request.url.startswith("chrome-extension://"):
         return route.continue_()
+    if request.url == "https://www.dollargeneral.com/deals/coupons":
+        return route.fulfill(content_type="text/html", body="""<body><main></main><script>
+          window.clicks = [];
+          for (const [id, tag] of [["one","Digital Coupon"],["one","Digital Coupon"],
+              ["two","Digital Coupon"],["three","Rebate"],["four","Cash Back"],["five","Rewards"]]) {
+            const card = document.createElement("div");
+            card.dataset.offerId = id;
+            card.innerHTML = '<p>' + tag + '</p>Save $' + (id === "two" ? 5 : 1)
+              + '<button aria-label="Clip this deal">Clip Coupon</button>';
+            card.querySelector("button").onclick = e => {
+              clicks.push(id);
+              e.target.setAttribute("aria-label", "See eligible items");
+              e.target.innerText = "See eligible items";
+            };
+            document.querySelector("main").append(card);
+          }
+          </script>""")
     if request.url.endswith("/savings/cl/coupons/"):
         return route.fulfill(content_type="text/html", body="""<body>Coupons
           <script>fetch('/atlas/context', {headers: {'x-laf-object': 'mock'}})</script>""")
@@ -65,6 +82,30 @@ with sync_playwright() as pw, TemporaryDirectory() as profile:
         assert "$2" in popup.locator("#price-rows").inner_text()
         popup.locator("#price-search").fill("soap")
         assert "No products" in popup.locator("#price-rows").inner_text()
+        # Development adapter has no manifest permissions. Inject only into
+        # this local fixture after verifying the route handler served it.
+        dg = context.new_page()
+        dg.goto("https://www.dollargeneral.com/deals/coupons")
+        assert dg.evaluate("Array.isArray(window.clicks)")
+        dg.evaluate("""() => {
+          window.addEventListener('gbc:sleep', e => window.dispatchEvent(
+            new CustomEvent('gbc:wake', {detail: JSON.parse(e.detail).id})));
+          window.addEventListener('gbc:done', e => window.done = JSON.parse(e.detail));
+        }""")
+        for script in ["runner.js", "dollargeneral.js"]:
+            dg.add_script_tag(path=ROOT / "content" / script)
+        dg.evaluate("window.dispatchEvent(new CustomEvent('gbc:run', {detail: '{}'}))")
+        dg.wait_for_function("window.done", timeout=4000)
+        assert dg.evaluate("window.done.status") == "ok", dg.evaluate("window.done")
+        assert dg.evaluate("window.clicks") == ["two", "one"]
+        dg.evaluate("""() => {
+          document.querySelector('main').prepend('Access denied');
+          window.done = null;
+          window.dispatchEvent(new CustomEvent('gbc:run', {detail:'{}'}));
+        }""")
+        dg.wait_for_function("window.done", timeout=4000)
+        assert dg.evaluate("window.done.status") == "blocked"
+        assert dg.evaluate("window.clicks") == ["two", "one"]
         print("Offline Chromium passed", clips)
     finally:
         context.close()
