@@ -114,7 +114,7 @@ for (const f of existsSync(join(root, "docs", "stores")) ? readdirSync(join(root
 
 // 4. Nothing that looks like personal data.
 const allowedEmails = /noreply@anthropic\.com|@users\.noreply\.github\.com/i;
-for (const f of files(".").filter((f) => /\.(js|mjs|json|md|html|css|yml|yaml)$/.test(f) && !f.endsWith("check.mjs"))) {
+for (const f of files(".").filter((f) => /\.(js|mjs|py|json|md|html|css|yml|yaml)$/.test(f) && !f.endsWith("check.mjs"))) {
   const text = readFileSync(join(root, f), "utf8");
   text.split("\n").forEach((line, i) => {
     const where = `${f}:${i + 1}`;

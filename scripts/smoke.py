@@ -85,7 +85,10 @@ with sync_playwright() as pw, TemporaryDirectory() as profile:
         popup.goto(base + "/rebates.html")
         popup.locator("#compare").check()
         assert popup.evaluate("async () => (await chrome.storage.local.get('settings')).settings.priorities.compare")
+        worker.evaluate("() => chrome.storage.local.set({rebates:{at:Date.now(), markdowns:{covered:2,centsOff:500}}})")
         popup.goto(base + "/popup.html")
+        popup.locator("#receipt-savings").wait_for(timeout=4000)
+        assert "$5 below regular" in popup.locator("#receipt-savings").inner_text()
         popup.locator(".priority summary").click()
         for option in ["fuel", "usual"]:
             popup.locator("#" + option).check()

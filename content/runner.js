@@ -16,8 +16,8 @@
   // The dollar amount an offer takes off, from its text ("$1.50 off",
   // "Save $2", "$5 ExtraBucks", "Get $3 Walmart Cash"), or 0 when there isn't
   // a clear one: percent offers, prices on their own and anything odd count
-  // for nothing, so the total is a floor. Takes strings or offer objects (reads their top-level
-  // string fields).
+  // for nothing. This estimates face value only. Reads top-level
+  // string fields.
   const OFF = [
     /\$\s?(\d{1,3}(?:\.\d{1,2})?)\s*(?:off|extrabucks|(?:in\s+)?walmart cash)\b/i,
     /\b(?:get|earn)\s+\$\s?(\d{1,3}(?:\.\d{1,2})?)\s+(?:back|(?:in\s+)?walgreens cash)\b/i,
@@ -31,6 +31,10 @@
         const v = Number(t.match(re)?.[1]);
         if (v > 0 && v < 100) return v;
       }
+    }
+    for (const text of texts) {
+      const cents = text.match(/\b(?:save\s+(\d{1,2})\s*¢|(\d{1,2})\s*¢\s*off\b)/i);
+      if (cents) return Number(cents[1] || cents[2]) / 100;
     }
     return 0;
   }
@@ -181,6 +185,7 @@
 
     const digital = [];
     const ctx = {
+      opts, // Per-run settings from the background (Ibotta's mode and offer ids).
       // Only confirmed offers and explicit product barcodes. No account
       // fields, IDs, raw offer objects or receipt information cross here.
       savedOffer(o, amount = dollarsOff(o)) {
@@ -194,7 +199,6 @@
         if (expiration && !(Date.parse(expiration) > Date.now())) return;
         digital.push({ amount, upcs, until: expiration ? Date.parse(expiration) : null });
       },
-      opts, // Per-run settings from the background (Ibotta's mode and offer ids).
       // Only confirmed on-card offers with explicit dates. Keep the nearest
       // date and largest amount on that date, never the card or product text.
       rememberExpiry(text, amount, reward = false) {

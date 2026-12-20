@@ -68,8 +68,12 @@
     total: Number(list.finalTotal) || 0,
     items: (detail?.items || [])
       .filter((i) => i.lineItemType === "Sale" && Number(i.regularPriceTotal) > 0.01 && !/^cpn /i.test(i.name || ""))
-      .map((i) => ({ name: (i.name || "").replace(/\s+/g, " ").trim(), upc: i.id, qty: i.quantity, price: i.reducedPriceTotal == null || String(i.reducedPriceTotal).trim() === "" ? null : Number(i.reducedPriceTotal),
-        regular: Number(i.regularPriceTotal), dept: i.department })),
+      .map((i) => ({
+        name: (i.name || "").replace(/\s+/g, " ").trim(),
+        upc: i.id, qty: i.quantity, dept: i.department,
+        price: String(i.reducedPriceTotal ?? "").trim() ? Number(i.reducedPriceTotal) : null,
+        regular: Number(i.regularPriceTotal),
+      })),
   });
 
   let generation = 0;

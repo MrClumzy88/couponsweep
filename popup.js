@@ -132,9 +132,18 @@ document.getElementById("open-rebates").addEventListener("click", () => {
 });
 function renderRebatesCard(rebates, rebateDone, running) {
   const s = summary(rebates, rebateDone);
+  const line = document.getElementById("receipt-savings");
+  const now = new Date();
+  const start = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+  const data = rebates?.markdowns;
+  line.hidden = !data?.covered || rebates.at < start;
+  if (!line.hidden) {
+    line.textContent = money(data.centsOff / 100) + " below regular prices on " + plural(data.covered, "receipt") + " this month";
+    line.title = "Includes sales and other discounts from synced receipts.";
+  }
   document.getElementById("rebates-summary").textContent = running ? running
     : !s ? "Find cash back on what you buy"
-    : `${s.open ? `${s.open} to do` : "Nothing to do"}${s.deals ? ` · ${plural(s.deals, "deal")} on your usual items` : ""}${s.stacks ? ` (${plural(s.stacks, "stack")})` : ""}`;
+    : `${s.open ? `${s.open} to do` : "Nothing to do"}${s.deals ? ` · ${plural(s.deals, "deal")} on your usual items` : ""}${s.stacks ? ` · ${s.stacks} with alternatives` : ""}`;
 }
 
 // "This receipt": on an Albertsons-family receipt-details page (the click on

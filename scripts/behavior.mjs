@@ -34,6 +34,8 @@ async function simulate({ adapter, opts = {}, stop = false, fetch }) {
 
 test("discount excludes spend threshold and failed clips don't count", async () => {
   const r = await simulate({ adapter: async ctx => {
+    assert.equal(ctx.dollarsOff("Save 75¢ when you spend $25"), 0.75);
+    assert.equal(ctx.dollarsOff("50¢ off"), 0.50);
     const cards = ["$2 off when you spend $30", "$5 off one", "Spend $50"];
     const ranked = ctx.biggestFirst(cards, ctx.dollarsOff);
     ctx.found(3, 0);
@@ -92,6 +94,13 @@ test("only repeat trips raise product priority, and no coupon is excluded", asyn
   for (const opts of [{}, { smart: true }, { smart: true, rank: () => [0, 0, 0, 0, 0] }]) {
     assert.deepEqual((await kroger(coupons, opts)).ids, ["0", "3", "1", "2", "4"]);
   }
+});
+
+test("simple spending bonuses rank ahead of single-product offers", () => {
+  assert.deepEqual(priorityOrder([
+    "Spend $20 on shampoo", "Spend $50, get $5 back", "Save $3 when you spend $30",
+    "Save $1 on cheese", "Buy one get one free",
+  ], { basket: true }, [], false), [1, 2, 0, 3, 4]);
 });
 
 test("similar UPCs stay separate and overlapping offers are alternatives", () => {
@@ -161,6 +170,28 @@ test("Target reaches later coupons after an empty grid page and stops on a rate 
   assert.equal(saves, 1);
   assert.equal(r.status, "blocked");
   assert.equal(r.already, 1);
+});
+
+test("receipt sync stops at the first rate limit and does not read the next receipt", async () => {
+  const window = new EventTarget();
+  const requests = [];
+  window.fetch = async (_, init) => {
+    const { params } = JSON.parse(init.body);
+    requests.push(params.id || "list");
+    if (params.id) return new Response(null, { status: 429 });
+    return Response.json({ receipts: ["first", "second"].map(_id => ({
+      _id, source: "INSTORE", posDateTime: new Date().toISOString(),
+    })) });
+  };
+  const location = new URL("https://example.org/order-account/orders");
+  vm.runInNewContext(source("content/albertsons-purchases.js"), { window, URL, location, CustomEvent, setTimeout() {} });
+  const send = (type, detail) => window.dispatchEvent(new CustomEvent("gbc:" + type, { detail: JSON.stringify(detail) }));
+  window.addEventListener("gbc:sleep", e => send("wake", JSON.parse(e.detail).id));
+  await window.fetch("/order-account/api/instore", { body: JSON.stringify({ params: { clubcard: "demo" }, token: "fixture" }) });
+  const done = new Promise(resolve => window.addEventListener("gbc:purchases", e => resolve(JSON.parse(e.detail))));
+  send("sync-purchases", {});
+  assert.equal((await done).error, "blocked");
+  assert.deepEqual(requests, ["list", "list", "first"]);
 });
 
 test("cancelled tab startup cannot reload or send a late run", async () => {

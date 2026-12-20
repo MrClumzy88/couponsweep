@@ -20,7 +20,7 @@
 
 import { STORES, storeById, runnable, sortStores } from "./stores.js";
 import { ibottaStoreUrl } from "./rebates.js";
-import { digitalMatches, priorityOrder, usualItems, matchUsual, matchReceipts, matchC51, matchCouponsCom, buildStacks, fetchList } from "./matcher.js";
+import { receiptInsights, digitalMatches, priorityOrder, usualItems, matchUsual, matchReceipts, matchC51, matchCouponsCom, buildStacks, fetchList } from "./matcher.js";
 import { fetchC51Offers, toMatcherOffers, c51Week } from "./checkout51.js";
 import { DAY, expiryMessage, wait, money, plural, liveMap } from "./util.js";
 
@@ -319,7 +319,8 @@ async function runIbotta(store, auto, foreground, runState) {
   const couponsCom = ccRes.status === "fulfilled"
     ? { usual: matchCouponsCom(ccRes.value, myItems) }
     : { error: `Couldn't read coupons.com: ${ccRes.reason?.message || ccRes.reason}`, usual: [] };
-  const base = { at: Date.now(), receiptsRead: receipts.length, c51, fetch: fetchReceipts, couponsCom };
+  const { centsOff, covered } = receiptInsights(recent);
+  const base = { at: Date.now(), receiptsRead: receipts.length, markdowns: { centsOff, covered }, c51, fetch: fetchReceipts, couponsCom };
   const stacksFor = (ibottaUsual) => buildStacks(myItems, { "coupons.com": couponsCom.usual, "Checkout 51": c51.usual, Ibotta: ibottaUsual });
   if (!ibottaOn) {
     await chrome.storage.local.set({ rebates: { ...base, ibottaOff: true, usual: [], receipts: [], stacks: stacksFor([]) } });

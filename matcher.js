@@ -275,6 +275,7 @@ export function priorityOrder(labels, prefs, receipts, kroger, now = Date.now())
     if (prefs.fuel && kroger && /\b(?:[2-9]\s*[x×]|double|triple|quadruple)\s+(?:the\s+)?fuel\s+points?\b/i.test(text)) return 2;
     if (prefs.basket && (/\b(?:entire|total|whole|your next|your grocery|your|grocery)\s+(?:basket|purchase|order|trip|shopping trip|grocery purchase)\b/i.test(text)
       || /^\s*(?:save\s+)?\$\d+(?:\.\d{1,2})?\s+off\s+(?:a\s+|your\s+)?\$\d+(?:\.\d{1,2})?\+?\s*(?:purchase|order|trip|basket|$)/i.test(text)
+      || /^(?:save\s+\$\d+(?:\.\d+)?\s+when\s+you\s+spend\s+\$\d+(?:\.\d+)?|spend\s+\$\d+(?:\.\d+)?\+?[\s,]+(?:get|save|earn)\s+\$\d+(?:\.\d+)?(?:\s+(?:back|off))?)[.!]?\s*$/i.test(text)
       || /\b(?:get|receive)\s+(?:a|one|1)\s+free\b/i.test(text) && !/\bbuy\b/i.test(text)
       || /^free\s+(?!shipping|delivery|when|with)/i.test(text))) return 2;
     if (products.length) {
