@@ -105,10 +105,12 @@ function renderStacks() {
       if (!deals.length) {
         return src === "Ibotta" && !ibottaOn() ? el("td", {}, el("span", { className: "off", textContent: "off" })) : el("td", {}, el("span", { className: "none", textContent: "—" }));
       }
-      return el("td", {}, ...deals.flatMap((d, i) => [i ? el("br") : null, el("a", { href: d.url, target: "_blank", rel: "noopener", textContent: d.value, title: d.name })]).filter(Boolean));
+      return el("td", {}, ...deals.flatMap((d, i) => [i ? el("br") : null, el("a", { href: d.url, target: "_blank", rel: "noopener", textContent: d.store ? d.value + " · " + d.store : d.value, title: d.name })]).filter(Boolean));
     });
-    const star = s.deals.length > 1 ? "★ " : "";
-    return el("tr", {}, el("td", { textContent: `${star}${title(s.item)}` }), ...cells, el("td", { className: "num", textContent: `$${s.total.toFixed(2)}` }));
+    // Also handle older cached tables, which used to add incompatible offers.
+    const best = Math.max(0, ...s.deals.map(d => Number(d.amount) || 0));
+    return el("tr", {}, el("td", { textContent: title(s.item) }), ...cells,
+      el("td", { className: "num", textContent: best ? "$" + best.toFixed(2) : "—" }));
   }));
 }
 
@@ -212,7 +214,7 @@ function renderRunBox(now) {
     if (stacks.length) {
       detail.push(el("ul", { className: "run-matches" }, ...stacks.map((s) => el("li", {},
         `${title(s.item)}: `,
-        ...s.deals.flatMap((d, i) => [i ? " + " : null, el("a", { href: d.url, target: "_blank", rel: "noopener", textContent: `${d.value} (${d.source})` })]).filter(Boolean)))));
+        ...s.deals.flatMap((d, i) => [i ? " · " : null, el("a", { href: d.url, target: "_blank", rel: "noopener", textContent: `${d.value} (${d.source})` })]).filter(Boolean)))));
     }
     const open = buildTodos(state.rebates, state.rebateDone).filter((t) => !t.done).length;
     detail.push(el("span", { className: "todo-hint", textContent: open ? `You have ${plural(open, "thing")} to do, listed under To do.` : "Nothing for you to do right now." }));

@@ -356,27 +356,39 @@ export function matchC51(receipts, offers, { items = usualItems(receipts), week,
 }
 
 // ── coupons.com printables ────────────────────────────────────────────────
-// Barcodes: receipts and coupons.com both drop the check digit, but leading
-// zeros vary (a 10-digit code on the receipt, 11 on the coupon), so compare
-// without them, and also without a trailing check digit in case one side has it.
-const upcKeys = (u) => {
-  const s = String(u || "").replace(/\D/g, "").replace(/^0+/, "");
-  return s.length > 1 ? [s, s.slice(0, -1)] : s ? [s] : [];
-};
+// Normalize padding. Only drop a trailing digit when the longer code has
+// a valid GTIN check digit. Two different same-length UPCs cannot match
+// just because all but their last digit agree.
+function barcode(value) {
+  const s = String(value ?? "").trim();
+  return /^\d{6,14}$/.test(s) ? s.replace(/^0+/, "") : "";
+}
+function barcodeIndex(values) {
+  const exact = new Set(values.map(barcode).filter(Boolean));
+  const body = s => {
+    if (s.length < 7) return "";
+    const sum = [...s].reverse().reduce((n, d, i) => n + Number(d) * (i % 2 ? 3 : 1), 0);
+    return sum % 10 === 0 ? s.slice(0, -1) : "";
+  };
+  const withoutCheck = new Set([...exact].map(body).filter(Boolean));
+  return value => {
+    const s = barcode(value);
+    return !!s && (exact.has(s) || withoutCheck.has(s) || exact.has(body(s)));
+  };
+}
 
 // Printable coupons for things you usually buy, matched by barcode only: a
 // coupon's own product list is the final word.
 export function matchCouponsCom(offers, items) {
-  const itemKeys = items.map((it) => ({ it, keys: upcKeys(it.upc) })).filter((x) => x.keys.length);
   const out = [];
   for (const o of offers.filter((o) => !o.expiration || Date.parse(o.expiration) > Date.now())) {
-    const keys = new Set((o.upcs || []).flatMap(upcKeys));
-    const hit = itemKeys.filter((x) => x.keys.some((k) => keys.has(k))).map((x) => x.it);
+    const matches = barcodeIndex(o.upcs || []);
+    const hit = items.filter(it => matches(it.upc));
     if (hit.length) {
       out.push({
         level: "exact",
         why: `Barcode on the coupon's product list${o.required > 1 ? `; buy ${o.required}` : ""}`,
-        items: hit.map((it) => it.name),
+        items: hit.map((it) => it.name), upcs: hit.map(it => it.upc),
         offer: { id: o.id, name: o.name, value: `$${(o.cents / 100).toFixed(2)} off (print)`, amount: o.cents / 100, url: "https://www.coupons.com/printable" },
       });
     }
@@ -397,15 +409,15 @@ export function buildStacks(items, sources) {
       // (Albertsons, Tom Thumb…), and an app pays once per item anyway.
       let best = null;
       for (const m of list || []) {
-        if (m.level === "exact" && m.items?.includes(it.name) && (!best || (m.offer.amount || 0) > best.amount)) {
-          best = { source, name: m.offer.name, value: m.offer.value, amount: m.offer.amount || 0, url: m.offer.url };
+        if (m.level === "exact" && (m.upcs ? m.upcs.includes(it.upc) : m.items?.includes(it.name)) && (!best || (m.offer.amount || 0) > best.amount)) {
+          best = { source, store: m.store, name: m.offer.name, value: m.offer.value, amount: m.offer.amount || 0, url: m.offer.url };
         }
       }
       if (best) deals.push(best);
     }
-    if (deals.length) stacks.push({ item: it.name, deals, total: Math.round(deals.reduce((n, d) => n + d.amount, 0) * 100) / 100 });
+    if (deals.length) stacks.push({ item: it.name, deals, best: Math.max(...deals.map(d => d.amount)) });
   }
-  return stacks.sort((a, b) => b.deals.length - a.deals.length || b.total - a.total);
+  return stacks.sort((a, b) => b.deals.length - a.deals.length || b.best - a.best);
 }
 
 // ── Fetch ─────────────────────────────────────────────────────────────────

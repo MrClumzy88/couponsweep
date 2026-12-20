@@ -1,7 +1,7 @@
 // Exercise the real page runner and worker with no site access or browser profile.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { priorityOrder } from "../matcher.js";
+import { priorityOrder, matchCouponsCom, buildStacks } from "../matcher.js";
 import vm from "node:vm";
 import { test } from "node:test";
 
@@ -91,6 +91,16 @@ test("only repeat trips raise product priority, and no coupon is excluded", asyn
   for (const opts of [{}, { smart: true }, { smart: true, rank: () => [0, 0, 0, 0, 0] }]) {
     assert.deepEqual((await kroger(coupons, opts)).ids, ["0", "3", "1", "2", "4"]);
   }
+});
+
+test("similar UPCs stay separate and overlapping offers are alternatives", () => {
+  const items = ["12345671", "12345672"].map(upc => ({ name: "Milk", upc }));
+  const matches = matchCouponsCom([{ upcs: ["0012345671"], cents: 200 }], items);
+  assert.deepEqual(matches[0].upcs, ["12345671"]);
+  const stacks = buildStacks(items, { printable: matches, rebate: matches });
+  assert.equal(stacks.length, 1);
+  assert.equal(stacks[0].best, 2);
+  assert.equal(stacks[0].total, undefined);
 });
 
 test("one stopped or broken store leaves other stores and summary intact", async () => {
