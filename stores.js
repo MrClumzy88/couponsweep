@@ -79,7 +79,7 @@ const inDevelopment = [
 
 export const STORES = [
   { id: "heb", name: "H-E-B", adapter: "heb", host: "www.heb.com", url: "https://www.heb.com/digital-coupon/coupon-selection/all-coupons" },
-  { id: "target", name: "Target Circle", adapter: "target", host: "www.target.com", url: "https://www.target.com/deals/all?facet=tap_to_apply" },
+  { id: "target", name: "Target Circle", adapter: "target", host: "www.target.com", url: "https://www.target.com/c/top-deals/-/N-4xw74" },
   { id: "cvs", name: "CVS ExtraCare", adapter: "cvs", host: "www.cvs.com", url: "https://www.cvs.com/extracare/home", drivesPage: true },
   { id: "bjs", name: "BJ's", adapter: "bjs", host: "www.bjs.com", url: "https://www.bjs.com/myCoupons", drivesPage: true },
   { id: "walgreens", name: "Walgreens", adapter: "walgreens", host: "www.walgreens.com", url: "https://www.walgreens.com/offers/offers.jsp", drivesPage: true },

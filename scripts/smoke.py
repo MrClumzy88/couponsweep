@@ -21,6 +21,38 @@ def route_request(route):
     request = route.request
     if request.url.startswith("chrome-extension://"):
         return route.continue_()
+    if request.url.startswith("https://www.target.com/c/top-deals/"):
+        return route.fulfill(content_type="text/html", body="""<body><ul></ul><script>
+          document.cookie = "visitorId=fixture";
+          document.cookie = "fiatsCookie=DSI_1";
+          window.actions = [];
+          function bonus(id, label, action) {
+            const li = document.createElement("li");
+            li.innerHTML = '<a aria-label="Target Circle Bonus: discount" href="/pl/' + id +
+              '">Target Circle</a><button aria-label="' + label + '">' + action + '</button>';
+            const btn = li.querySelector("button");
+            btn.onclick = () => {
+              actions.push(id);
+              btn.innerText = action === "Activate" ? "Activated" : "Applied in cart";
+              btn.setAttribute("aria-label", btn.innerText + " " + label);
+            };
+            document.querySelector("ul").append(li);
+          }
+          const label = "Apply $20 off when you spend $100 on in-store or online purchase";
+          bonus(1, label, "Apply $20 off");
+          bonus(1, label, "Apply $20 off");
+          bonus(2, "Applied in cart 20% off Fruit", "Applied in cart");
+          bonus(3, "Apply $5 off Soap", "Apply $5 off");
+          bonus(4, "Activate bonus", "Activate");
+          bonus(5, "Apply $10 rewards balance", "Apply");
+          bonus(6, "Activate trial", "Activate");
+          </script>""")
+    if request.url.startswith("https://redsky.target.com/"):
+        return route.fulfill(headers={"Access-Control-Allow-Origin": "https://www.target.com",
+                                      "Access-Control-Allow-Credentials": "true"},
+                             json={"data": {"recommended_deals": {"deals": [
+                                 {"circle_offer": {"id": 3, "offer_status": "active", "added": True}}
+                             ]}}})
     if request.url == "https://www.albertsons.com/loyalty/coupons-deals":
         return route.fulfill(content_type="text/html", body="""<body>Coupons
           <script>window.AB = {userInfo:{SWY_SHOP_TOKEN:"fixture", branchId:1}}</script>""")
@@ -145,6 +177,22 @@ with sync_playwright() as pw, TemporaryDirectory() as profile:
         popup.locator("#run-all").click()
         status.filter(has_text="All 4 offers were already clipped").wait_for(timeout=8000)
         assert len(galleries) == 2 and albertsons_clips == ["3", "2", "1"]
+        # Duplicate personalized tiles, an API overlap, rewards and enrollment.
+        target = context.new_page()
+        target.goto("https://www.target.com/c/top-deals/-/N-4xw74")
+        popup.evaluate("""async () => {
+          const {settings} = await chrome.storage.local.get('settings');
+          settings.enabled = {target:true};
+          await chrome.storage.local.set({settings});
+        }""")
+        popup.goto(base + "/popup.html")
+        popup.locator("#run-all").click()
+        status.filter(has_text="Clipped 2 of 2").wait_for(timeout=18000)
+        result = popup.evaluate("() => chrome.storage.local.get('results')")["results"]["target"]
+        assert result["savings"] == 20 and result["already"] == 2
+        popup.locator("#run-all").click()
+        status.filter(has_text="All 4 offers were already clipped").wait_for(timeout=8000)
+        assert target.evaluate("window.actions") == [1, 4]
         # Use the real page-driving lane and worker with synthetic pharmacy pages.
         wg = context.new_page()
         wg.goto("https://www.walgreens.com/offers/offers.jsp")
