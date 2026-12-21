@@ -130,6 +130,7 @@
     isCouponPage: () => topDeals() || location.pathname.startsWith("/deals") || location.pathname.startsWith("/circle"),
 
     async run(ctx) {
+      const onTopDeals = topDeals();
       const cfg = config();
       const store = storeId();
       const visitor = cookie("visitorId");
@@ -151,6 +152,7 @@
       let token = null;
       for (let page = 0; page < 40; page++) {
         ctx.checkStop();
+        if (onTopDeals) checkPage(ctx);
         const json = await getJson(listUrl + (token ? `&page_token=${encodeURIComponent(token)}` : ""), ctx);
         const deals = json?.data?.recommended_deals;
         if (!Array.isArray(deals?.deals)) throw ctx.fail("error", "Target didn't return its coupon list. Try later.");
@@ -168,16 +170,22 @@
       }
 
       // Let the signed-in page finish rendering while the grid loads.
-      const onTopDeals = topDeals();
+      const pageOffers = new Set();
       const loaded = () => bonuses().size || document.querySelector('a[aria-label^="Target Circle Coupon:"]');
       if (onTopDeals) {
         await ctx.waitFor(() => { checkPage(ctx); return loaded(); }, 4500);
         for (const card of bonuses().values()) {
           const offer = offers.get(card.id);
-          if (offer && card.applied) offer.added = true;
+          if (!offer) continue;
+          if (card.applied) offer.added = true;
+          // Prefer the site's own Apply button when both sources list a
+          // pending bonus. A grid save alone may not select the discount.
+          else if (card.ready && offer.offer_status === "active" && !offer.added && !offer.auto_applied) {
+            pageOffers.add(card.id);
+          }
         }
       }
-      const all = [...offers.values()].filter((o) => o.offer_status === "active");
+      const all = [...offers.values()].filter((o) => o.offer_status === "active" && !pageOffers.has(String(o.id)));
       if (ctx.opts.compare) for (const o of all) if (o.added) ctx.savedOffer(o);
       const todo = await ctx.prioritize(all.filter((o) => !o.added && !o.auto_applied), ctx.dollarsOff);
       ctx.found(all.length, all.length - todo.length);
@@ -209,7 +217,11 @@
         if (!loaded()) throw ctx.fail("partial", "Target didn't load personalized offers. Try later.");
         // The API and the page can disagree until refresh. Don't repeat
         // a save already handled by the regular grid, even on a stale tab.
-        const extras = [...bonuses().values()].filter(c => !offers.has(c.id));
+        const latest = bonuses();
+        if ([...pageOffers].some(id => !latest.has(id))) {
+          throw ctx.fail("partial", "A Target bonus disappeared before it could be verified.");
+        }
+        const extras = [...latest.values()].filter(c => !offers.has(c.id) || pageOffers.has(c.id));
         if (extras.length) {
           ctx.found(all.length + extras.length, all.length - todo.length + extras.filter(c => c.applied).length);
           await clipBonuses(ctx, extras);

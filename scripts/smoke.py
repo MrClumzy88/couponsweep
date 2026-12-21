@@ -51,6 +51,7 @@ def route_request(route):
         return route.fulfill(headers={"Access-Control-Allow-Origin": "https://www.target.com",
                                       "Access-Control-Allow-Credentials": "true"},
                              json={"data": {"recommended_deals": {"deals": [
+                                 {"circle_offer": {"id": 4, "offer_status": "active"}},
                                  {"circle_offer": {"id": 3, "offer_status": "active", "added": True}}
                              ]}}})
     if request.url == "https://www.albertsons.com/loyalty/coupons-deals":
@@ -193,6 +194,20 @@ with sync_playwright() as pw, TemporaryDirectory() as profile:
         popup.locator("#run-all").click()
         status.filter(has_text="All 4 offers were already clipped").wait_for(timeout=8000)
         assert target.evaluate("window.actions") == [1, 4]
+        # An optimistic Apply that reverts must not be counted or retried.
+        target.evaluate("""() => {
+          bonus(7, "Apply $8 off Apparel", "Apply $8 off");
+          const btn = document.querySelector("li:last-child button");
+          btn.addEventListener("click", () => setTimeout(() => {
+            btn.innerText = "Apply $8 off";
+            btn.setAttribute("aria-label", "Apply $8 off Apparel");
+          }, 250));
+        }""")
+        popup.locator("#run-all").click()
+        status.filter(has_text="didn't confirm a bonus").wait_for(timeout=12000)
+        result = popup.evaluate("() => chrome.storage.local.get('results')")["results"]["target"]
+        assert result["status"] == "partial" and result["clipped"] == result["savings"] == 0
+        assert target.evaluate("window.actions") == [1, 4, 7]
         # Use the real page-driving lane and worker with synthetic pharmacy pages.
         wg = context.new_page()
         wg.goto("https://www.walgreens.com/offers/offers.jsp")

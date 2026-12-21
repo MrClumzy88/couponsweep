@@ -70,6 +70,11 @@ page at run time.
 - **Target**: list = redsky `get_circle_noncircle_recommended_promotions_v1`,
   placement `deals_offer_grid_tap`, paged with `page_token`. Save = POST
   `api.target.com/loyalty_guest_offerlists/v1/external/<offerId>?location_id=<store>`.
+  Toolbar and daily runs open Top Deals. The grid API still uses /deals/all.
+  Personalized bonuses can appear twice. Use the /pl/ link ID to deduplicate,
+  only act on the matching card and check for Applied or Activated after a delay.
+  Applied in cart can appear with an empty cart. The saved-deals counter
+  alone does not verify a bonus. Never redeem rewards or enroll in trials.
   PerimeterX returns HTTP 435 + CAPTCHA on bursts.
 - **Albertsons family** (`content/albertsons.js`, 19 banners): list = GET
   `/abs/pub/web/j4u/api/ecomgallery?offerPgm=PD-CC-MF-SC&storeId=…`
