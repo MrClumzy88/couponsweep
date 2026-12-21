@@ -39,7 +39,7 @@ const FAMILIES = {
   },
   target: {
     kind: "Target Circle offers",
-    how: "It saves every Target Circle offer that needs saving (“Coupons to apply”). Other Circle deals apply on their own.",
+    how: "It saves “Coupons to apply” and checks Top Deals for extra Target Circle bonuses. It presses Apply for discount bonuses and Activate for bonus challenges, then checks the button state. One-time discounts can apply to your next qualifying purchase.",
     limit: "Target sometimes asks for a quick human check. CouponSweep stops and tells you; complete it yourself and run again.",
   },
   cvs: {

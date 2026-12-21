@@ -173,6 +173,21 @@ test("Target reaches later coupons after an empty grid page and stops on a rate 
   assert.equal(r.already, 1);
 });
 
+test("Target distinguishes an unavailable list from an empty list", async () => {
+  const r = await simulate({ adapter: "target", fetch: async () => Response.json({ data: {} }) });
+  assert.equal(r.status, "error");
+  assert.equal(r.clipped, 0);
+});
+
+test("Target treats a repeated numeric ID and its saved string ID as one offer", async () => {
+  const deals = [42, "42"].map(id => ({ circle_offer: { id, offer_status: "active", added: id === "42" } }));
+  const r = await simulate({ adapter: "target", fetch: async () => Response.json({ data: { recommended_deals: { deals } } }) });
+  assert.equal(r.status, "ok");
+  assert.equal(r.total, 1);
+  assert.equal(r.already, 1);
+  assert.equal(r.clipped, 0);
+});
+
 async function albertsons(offers, opts = {}, status = 200) {
   let lists = 0;
   const requests = [];

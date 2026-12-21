@@ -1,7 +1,7 @@
 // Target Circle adapter.
 //
-// Most Target Circle deals now apply automatically at checkout; only the
-// "Coupons to apply" offers (deals page, facet=tap_to_apply) need saving.
+// Read the standard "Coupons to apply" grid as before. On Top Deals also
+// check personalized bonuses, which can be absent from that grid.
 //
 // Listing: redsky's recommended-promotions endpoint for that grid, paged with
 // `page_token`. Each offer carries `added` (already saved) and `auto_applied`.
@@ -54,12 +54,83 @@
     return JSON.parse(text);
   }
 
+  // Top Deals repeats the same /pl/ link in "just for you" and "Coupons
+  // & more". Only use the button inside that offer's own list item.
+  const topDeals = () => location.pathname.startsWith("/c/top-deals/");
+  function bonuses() {
+    const cards = new Map();
+    for (const link of document.querySelectorAll('li a[href*="/pl/"]')) {
+      const id = link.pathname.match(/^\/pl\/(\d+)\/?$/)?.[1];
+      const item = link.closest("li");
+      if (!id || link.origin !== location.origin || !item?.getClientRects().length) continue;
+      const buttons = item.querySelectorAll("button");
+      if (buttons.length !== 1) continue;
+      const button = buttons[0];
+      const label = (button.getAttribute("aria-label") || "").trim();
+      const action = button.innerText.trim();
+      const title = link.getAttribute("aria-label") || link.innerText;
+      const bonus = /^Target Circle Bonus:/i.test(title) || /^Target Circle\s/i.test(item.innerText);
+      if (!bonus || !/^(Apply|Applied|Activate|Activated)\b/i.test(label)) continue;
+      const applied = /^(Applied|Activated)\b/i.test(label);
+      // Never spend a rewards balance, enroll, or follow a checkout link.
+      const apply = /^Apply (?:\$\d+(?:\.\d{1,2})?|\d+%) off\b/i.test(label) &&
+        /^Apply(?: (?:\$\d+(?:\.\d{1,2})?|\d+%) off)?$/i.test(action);
+      const activate = /^Activate\b/i.test(label) && /^Activate(?: bonus)?$/i.test(action);
+      if (!applied && ((!apply && !activate) || /\b(redeem|payment|subscribe|enroll|join|trial)\b/i.test(label))) continue;
+      const ready = !button.disabled && button.getAttribute("aria-disabled") !== "true" &&
+        button.getClientRects().length > 0;
+      const old = cards.get(id);
+      if (!old || applied || (!old.applied && ready)) cards.set(id, { id, button, applied, ready, label });
+    }
+    return cards;
+  }
+
+  function checkPage(ctx) {
+    ctx.checkStop();
+    if (!topDeals()) throw ctx.fail("partial", "Target left Top Deals before bonus checks finished.");
+    if (document.querySelector('#px-captcha, iframe[src*="captcha"]')) {
+      throw ctx.fail("blocked", "Target wants a human check. Try again later.");
+    }
+  }
+
+  async function clipBonuses(ctx, cards) {
+    const pending = cards.filter(c => !c.applied);
+    const confirmed = [];
+    for (const { id, label } of ctx.biggestFirst(pending, c => ctx.dollarsOff(c.label))) {
+      checkPage(ctx);
+      const ok = await ctx.clip(async () => {
+        checkPage(ctx);
+        const card = bonuses().get(id);
+        if (!card?.ready || card.applied || card.label !== label) return false;
+        card.button.click();
+        // A click can update both copies optimistically. Allow time for a
+        // rollback and never press the same button twice in one run.
+        const applied = () => {
+          checkPage(ctx);
+          return bonuses().get(id)?.applied;
+        };
+        if (!await ctx.waitFor(applied, 4500)) return false;
+        await ctx.sleep(1200);
+        return applied();
+      }, [900, 1800], ctx.dollarsOff(label));
+      if (!ok) throw ctx.fail("partial", "Target didn't confirm a bonus. Try again later.");
+      confirmed.push(id);
+    }
+    if (confirmed.length) {
+      const final = bonuses();
+      if (confirmed.some(id => !final.get(id)?.applied)) {
+        throw ctx.fail("partial", "Target changed a bonus selection. Some bonuses may conflict.");
+      }
+    }
+  }
+
   window.__gbc.register({
     id: "target",
     name: "Target Circle",
-    isCouponPage: () => location.pathname.startsWith("/deals") || location.pathname.startsWith("/circle"),
+    isCouponPage: () => topDeals() || location.pathname.startsWith("/deals") || location.pathname.startsWith("/circle"),
 
     async run(ctx) {
+      const onTopDeals = topDeals();
       const cfg = config();
       const store = storeId();
       const visitor = cookie("visitorId");
@@ -81,11 +152,13 @@
       let token = null;
       for (let page = 0; page < 40; page++) {
         ctx.checkStop();
+        if (onTopDeals) checkPage(ctx);
         const json = await getJson(listUrl + (token ? `&page_token=${encodeURIComponent(token)}` : ""), ctx);
         const deals = json?.data?.recommended_deals;
-        for (const d of deals?.deals || []) {
+        if (!Array.isArray(deals?.deals)) throw ctx.fail("error", "Target didn't return its coupon list. Try later.");
+        for (const d of deals.deals) {
           const o = d.circle_offer;
-          if (o?.id && !offers.has(o.id)) offers.set(o.id, o);
+          if (o?.id && (!offers.has(String(o.id)) || o.added)) offers.set(String(o.id), o);
         }
         ctx.status(`Loading offers… ${offers.size} so far`);
         token = deals?.pagination?.next_token;
@@ -96,13 +169,30 @@
         await ctx.sleep(ctx.between(1200, 2200));
       }
 
-      const all = [...offers.values()].filter((o) => o.offer_status === "active");
+      // Let the signed-in page finish rendering while the grid loads.
+      const pageOffers = new Set();
+      const loaded = () => bonuses().size || document.querySelector('a[aria-label^="Target Circle Coupon:"]');
+      if (onTopDeals) {
+        await ctx.waitFor(() => { checkPage(ctx); return loaded(); }, 4500);
+        for (const card of bonuses().values()) {
+          const offer = offers.get(card.id);
+          if (!offer) continue;
+          if (card.applied) offer.added = true;
+          // Prefer the site's own Apply button when both sources list a
+          // pending bonus. A grid save alone may not select the discount.
+          else if (card.ready && offer.offer_status === "active" && !offer.added && !offer.auto_applied) {
+            pageOffers.add(card.id);
+          }
+        }
+      }
+      const all = [...offers.values()].filter((o) => o.offer_status === "active" && !pageOffers.has(String(o.id)));
       if (ctx.opts.compare) for (const o of all) if (o.added) ctx.savedOffer(o);
       const todo = await ctx.prioritize(all.filter((o) => !o.added && !o.auto_applied), ctx.dollarsOff);
       ctx.found(all.length, all.length - todo.length);
 
       let failStreak = 0;
       for (const o of todo) {
+        if (onTopDeals) checkPage(ctx);
         const ok = await ctx.clip(async () => {
           const url = `${cfg.apiBase}/${cfg.savePath}/${o.id}?location_id=${encodeURIComponent(store)}`;
           const r = await fetch(url, {
@@ -120,6 +210,22 @@
         failStreak = ok ? 0 : failStreak + 1;
         // Usually means the saved-offers limit was reached.
         if (failStreak >= 5) throw ctx.fail("error", "Target stopped accepting saves (you may have hit its saved-offer limit).");
+      }
+      if (onTopDeals) {
+        checkPage(ctx);
+        ctx.status("Checking Target Circle bonuses…");
+        if (!loaded()) throw ctx.fail("partial", "Target didn't load personalized offers. Try later.");
+        // The API and the page can disagree until refresh. Don't repeat
+        // a save already handled by the regular grid, even on a stale tab.
+        const latest = bonuses();
+        if ([...pageOffers].some(id => !latest.has(id))) {
+          throw ctx.fail("partial", "A Target bonus disappeared before it could be verified.");
+        }
+        const extras = [...latest.values()].filter(c => !offers.has(c.id) || pageOffers.has(c.id));
+        if (extras.length) {
+          ctx.found(all.length + extras.length, all.length - todo.length + extras.filter(c => c.applied).length);
+          await clipBonuses(ctx, extras);
+        }
       }
     },
   });

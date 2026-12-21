@@ -21,7 +21,8 @@ Tested locally with synthetic offers, receipts and pages. Signed-in verification
 - [x] Flag the nearest detected CVS reward or high-value CVS, Walgreens or BJ's coupon expiration. Full loyalty balances remain open.
 - [ ] Verify the Dollar General prototype signed in before enabling it. Confirm the digital coupon badge and success states across both tile layouts.
 - [ ] Confirm which store feeds provide usable product barcodes and expirations. Check receipt line discounts against a redacted receipt before attributing savings to specific coupons.
-- [ ] Verify Target Circle Bonus activation separately from applying a bonus to a transaction. Check Kroger Cash Back availability, shared capacity and conflicts before offering opt-in loading. Never automate cash-out.
+- [x] Check Top Deals automatically for additional Target Circle discounts and bonus challenges on toolbar and daily runs. Verify the button state and avoid duplicate saves. A live spending bonus changed to Applied in cart with an empty cart.
+- [ ] Verify a live multi-trip Activate challenge and conflicting storewide bonuses. Check Kroger Cash Back availability, shared capacity and conflicts before offering opt-in loading. Never automate cash-out.
 
 ## Next features
 
